@@ -1,6 +1,6 @@
 {% load static formato %}
 {# Tarjeta de producto reutilizable (MR-114). Uso: {% include 'home/card.html' with producto=p %} #}
-<article class="lt-product {% if producto.cantidad < 1 %}is-out{% endif %}">
+<article class="lt-product position-relative {% if producto.disponible < 1 %}is-out{% endif %}">
     <a href="{% url 'productos:producto_publico' producto.id %}" class="lt-product-media">
         {% if producto.imagen %}
             <img src="{{ producto.imagen.url }}" alt="{{ producto.nombre }}" loading="lazy">
@@ -8,19 +8,20 @@
             <img src="{% static 'Home/img/sinfoto.png' %}" alt="Sin imagen" loading="lazy">
         {% endif %}
         <div class="lt-product-badges">
-            {% if producto.cantidad < 1 %}
+            {% if producto.disponible < 1 %}
                 <span class="badge rounded-pill badge-out">Agotado</span>
-            {% elif producto.umbral_minimo and producto.cantidad <= producto.umbral_minimo %}
-                <span class="badge rounded-pill badge-low">¡Últimas {{ producto.cantidad }}!</span>
+            {% elif producto.umbral_minimo and producto.disponible <= producto.umbral_minimo %}
+                <span class="badge rounded-pill badge-low">¡Últimas {{ producto.disponible }}!</span>
             {% endif %}
         </div>
     </a>
+    {% include 'home/_favorito.html' with producto=producto clase="lt-fav-card" %}
     <div class="lt-product-body">
         <span class="lt-product-cat">{{ producto.categoria }}</span>
         <a href="{% url 'productos:producto_publico' producto.id %}" class="lt-product-name">{{ producto.nombre }}</a>
         <div class="lt-product-foot">
             <span class="lt-price">${{ producto.precio|pesos }}</span>
-            {% if producto.cantidad < 1 %}
+            {% if producto.disponible < 1 %}
                 <button class="btn btn-outline-secondary btn-sm btn-pill" disabled><i class="bi bi-slash-circle"></i><span class="lt-add-text"> Sin stock</span></button>
             {% else %}
                 <a href="{% url 'carrito:agregar_producto' producto.id %}?next={{ request.get_full_path|urlencode }}" class="btn btn-lt btn-sm btn-pill px-3" aria-label="Agregar {{ producto.nombre }} al carrito">

@@ -17,13 +17,28 @@ from .models import Categoria, Productos
 
 PRODUCTOS_POR_PAGINA = 12
 
+# MR-122: opciones de orden del catálogo -> (texto visible, campos de orden)
+ORDENES = {
+    "nombre": ("Nombre (A-Z)", ("nombre",)),
+    "precio_asc": ("Precio: menor a mayor", ("precio", "nombre")),
+    "precio_desc": ("Precio: mayor a menor", ("-precio", "nombre")),
+    "nuevos": ("Más nuevos", ("-fecha_ingreso", "-id")),
+}
+
 
 # --------------------------------------------------------------------------- #
 #  Catálogo público (MR-114)
 # --------------------------------------------------------------------------- #
 def index(request: HttpRequest) -> HttpResponse:
-    """Catálogo público con búsqueda, filtro por categoría y paginación."""
-    productos = Productos.objects.select_related("categoria").order_by("nombre")
+    """Catálogo público con búsqueda, filtro por categoría, orden (MR-122) y paginación."""
+    orden = request.GET.get("orden", "nombre")
+    if orden not in ORDENES:
+        orden = "nombre"
+    productos = Productos.objects.con_disponible().select_related("categoria").order_by(*ORDENES[orden][1])
+
+    solo_stock = request.GET.get("stock") == "1"
+    if solo_stock:
+        productos = productos.filter(stock_disponible__gt=0)
 
     consulta = request.GET.get("q", "").strip()
     if consulta:
@@ -44,6 +59,9 @@ def index(request: HttpRequest) -> HttpResponse:
     # Parámetros actuales sin "page", para armar los enlaces de paginación
     params = request.GET.copy()
     params.pop("page", None)
+    # Para los chips de categoría: conserva búsqueda, orden y filtro de stock (MR-122)
+    sin_categoria = params.copy()
+    sin_categoria.pop("categoria", None)
 
     contexto = {
         "productos": page_obj.object_list,
@@ -53,15 +71,20 @@ def index(request: HttpRequest) -> HttpResponse:
         "consulta": consulta,
         "total_resultados": paginador.count,
         "query_sin_pagina": params.urlencode(),
+        "query_sin_categoria": sin_categoria.urlencode(),
+        "orden": orden,
+        "ordenes": [(clave, texto) for clave, (texto, _) in ORDENES.items()],
+        "solo_stock": solo_stock,
+        "hay_filtros": bool(consulta or categoria_activa or solo_stock or orden != "nombre"),
     }
     return render(request, "productos/index.html", contexto)
 
 
 def producto_publico(request: HttpRequest, pk: int) -> HttpResponse:
     """Ficha pública de un producto, con productos relacionados de su categoría."""
-    producto = get_object_or_404(Productos.objects.select_related("categoria"), pk=pk)
+    producto = get_object_or_404(Productos.objects.con_disponible().select_related("categoria"), pk=pk)
     relacionados = (
-        Productos.objects.filter(categoria=producto.categoria)
+        Productos.objects.con_disponible().filter(categoria=producto.categoria)
         .exclude(pk=producto.pk)
         .order_by("-cantidad")[:4]
     )

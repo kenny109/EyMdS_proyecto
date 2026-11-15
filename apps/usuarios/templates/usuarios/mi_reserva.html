@@ -13,6 +13,7 @@
     <div class="row g-4">
         <div class="col-lg-7">
             {% include 'carrito/_tabla_detalle.html' with reserva=reserva %}
+            {% include 'carrito/_historial.html' with reserva=reserva cliente=True %}
         </div>
         <div class="col-lg-5">
             <div class="lt-panel text-center">

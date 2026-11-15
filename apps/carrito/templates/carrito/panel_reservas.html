@@ -5,7 +5,7 @@
 
 {% block TITULO %}
 <h1>Panel de reservas</h1>
-<p>Reservas recibidas desde el carrito de la tienda</p>
+<p>Reservas recibidas desde el carrito de la tienda · <a href="{% url 'carrito:reportes' %}" class="text-white fw-semibold"><i class="bi bi-bar-chart"></i> Ver reportes</a></p>
 {% endblock TITULO %}
 
 {% block BODY %}

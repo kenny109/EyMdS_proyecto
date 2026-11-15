@@ -2,6 +2,7 @@ import secrets
 from datetime import timedelta
 
 from django.db import models
+from django.db.models import Sum
 from django.utils import timezone
 
 PLAZO_RETIRO = timedelta(hours=24)
@@ -58,8 +59,33 @@ class Reserva(models.Model):
         """MR-121: marca como vencidas las reservas pendientes cuyo plazo de 24 h ya pasó.
         Devuelve cuántas cambió. Se llama al abrir el panel o las reservas del cliente,
         y desde el comando `python manage.py vencer_reservas`."""
-        return cls.objects.filter(estado=cls.Estado.PENDIENTE, vence__lt=timezone.now()).update(
-            estado=cls.Estado.VENCIDA, actualizada=timezone.now()
+        ahora = timezone.now()
+        ids = list(cls.objects.filter(estado=cls.Estado.PENDIENTE, vence__lt=ahora).values_list("id", flat=True))
+        if not ids:
+            return 0
+        cambiadas = cls.objects.filter(id__in=ids, estado=cls.Estado.PENDIENTE).update(
+            estado=cls.Estado.VENCIDA, actualizada=ahora
+        )
+        # MR-124: deja constancia en el historial de cada reserva vencida
+        HistorialReserva.objects.bulk_create([
+            HistorialReserva(reserva_id=i, estado_anterior=cls.Estado.PENDIENTE, estado_nuevo=cls.Estado.VENCIDA,
+                             origen=HistorialReserva.Origen.SISTEMA, fecha=ahora,
+                             nota="Plazo de 24 horas cumplido sin retiro.")
+            for i in ids
+        ])
+        return cambiadas
+
+    def cambiar_estado(self, nuevo, *, usuario=None, origen, nota=""):
+        """MR-124: cambia el estado y registra quién lo hizo, cuándo y desde dónde."""
+        anterior = self.estado
+        self.estado = nuevo
+        campos = ["estado", "actualizada"]
+        if origen == HistorialReserva.Origen.PERSONAL:
+            self.gestionada_por = usuario
+            campos.append("gestionada_por")
+        self.save(update_fields=campos)
+        return HistorialReserva.objects.create(
+            reserva=self, estado_anterior=anterior, estado_nuevo=nuevo, usuario=usuario, origen=origen, nota=nota
         )
 
     @property
@@ -96,3 +122,45 @@ class DetalleReserva(models.Model):
     @property
     def subtotal(self):
         return self.precio * self.cantidad
+
+
+class HistorialReserva(models.Model):
+    """MR-124: cada cambio de estado de una reserva, con quién lo hizo y cuándo."""
+
+    class Origen(models.TextChoices):
+        CLIENTE = "cliente", "Cliente"
+        PERSONAL = "personal", "Personal de la tienda"
+        SISTEMA = "sistema", "Automático"
+
+    reserva = models.ForeignKey(Reserva, on_delete=models.CASCADE, related_name="historial")
+    estado_anterior = models.CharField(max_length=10, choices=Reserva.Estado.choices, blank=True)
+    estado_nuevo = models.CharField(max_length=10, choices=Reserva.Estado.choices)
+    usuario = models.ForeignKey("auth.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    origen = models.CharField(max_length=10, choices=Origen.choices)
+    nota = models.CharField(max_length=200, blank=True)
+    fecha = models.DateTimeField(default=timezone.now, editable=False)
+
+    class Meta:
+        verbose_name = "cambio de estado"
+        verbose_name_plural = "historial de estados"
+        ordering = ("fecha", "id")
+
+    def __str__(self):
+        return f"{self.reserva.codigo}: {self.estado_anterior or '—'} → {self.estado_nuevo}"
+
+    @property
+    def descripcion(self):
+        if not self.estado_anterior:
+            return "Reserva creada"
+        return f"{self.get_estado_anterior_display()} → {self.get_estado_nuevo_display()}"
+
+
+def unidades_apartadas(producto_ids, excluir_reserva=None):
+    """MR-126: unidades de cada producto apartadas en reservas pendientes y dentro de plazo.
+    Devuelve {producto_id: unidades}."""
+    qs = DetalleReserva.objects.filter(
+        producto_id__in=producto_ids, reserva__estado=Reserva.Estado.PENDIENTE, reserva__vence__gte=timezone.now()
+    )
+    if excluir_reserva is not None:
+        qs = qs.exclude(reserva=excluir_reserva)
+    return dict(qs.values("producto_id").annotate(total=Sum("cantidad")).values_list("producto_id", "total"))

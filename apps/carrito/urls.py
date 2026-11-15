@@ -14,6 +14,7 @@ urlpatterns = [
     path("enviar/", views.enviar_correo, name="enviar_correo"),
     # Panel de reservas del personal (MR-116)
     path("reservas/", views.panel_reservas, name="panel_reservas"),
+    path("reportes/", views.reportes, name="reportes"),  # MR-125
     path("reservas/<str:codigo>/", views.detalle_reserva, name="detalle_reserva"),
     path("reservas/<str:codigo>/estado/", views.cambiar_estado_reserva, name="cambiar_estado_reserva"),
 ] 

@@ -335,3 +335,167 @@ class VencimientoYCancelacionTest(TestCase):
         self.client.post(reverse("usuarios:cancelar_mi_reserva", args=[self.vieja.codigo]))
         self.vieja.refresh_from_db()
         self.assertNotEqual(self.vieja.estado, Reserva.Estado.CANCELADA)
+
+
+# --------------------------------------------------------------------------- #
+#  MR-124: historial de estados · MR-125: reportes · MR-126: stock disponible
+# --------------------------------------------------------------------------- #
+import csv
+
+from carrito.models import DetalleReserva, HistorialReserva
+
+
+def _personal(username="vendedor"):
+    user = User.objects.create_user(username, password="Clave-segura-7")
+    user.user_permissions.add(*Permission.objects.filter(
+        content_type__app_label="carrito", codename__in=["view_reserva", "gestionar_reservas"]))
+    return user
+
+
+@override_settings(DEFAULT_FROM_EMAIL="tienda@lostios.cl", STORE_EMAIL="reservas@lostios.cl")
+class HistorialReservaTest(TestCase):
+    def setUp(self):
+        cat = Categoria.objects.create(nombre="Bebidas", descripcion="Jugos")
+        self.jugo = Productos.objects.create(nombre="Jugo", precio=990, cantidad=10, categoria=cat, umbral_minimo=1)
+        self.user = User.objects.create_user("cli", email="c@c.cl", password="Clave-segura-9")
+        self.cliente = Cliente.objects.create(usuario=self.user)
+        self.vendedor = _personal()
+
+    def _reservar_como_cliente(self):
+        self.client.login(username="cli", password="Clave-segura-9")
+        self.client.get(reverse("carrito:agregar_producto", args=[self.jugo.id]))
+        respuesta = MagicMock(); respuesta.json.return_value = {"success": True}
+        with patch("carrito.views.requests.post", return_value=respuesta):
+            self.client.post(reverse("carrito:enviar_correo"), {"correo": "c@c.cl", "g-recaptcha-response": "t"})
+        return Reserva.objects.get()
+
+    def test_la_reserva_nace_con_su_primer_registro(self):
+        reserva = self._reservar_como_cliente()
+        (h,) = reserva.historial.all()
+        self.assertEqual((h.estado_anterior, h.estado_nuevo, h.origen, h.usuario), ("", "pendiente", "cliente", self.user))
+        self.assertEqual(h.descripcion, "Reserva creada")
+
+    def test_cambio_del_personal_guarda_usuario_y_nota(self):
+        reserva = self._reservar_como_cliente()
+        self.client.login(username="vendedor", password="Clave-segura-7")
+        self.client.post(reverse("carrito:cambiar_estado_reserva", args=[reserva.codigo]),
+                         {"estado": "retirada", "nota": "Pagó en efectivo"})
+        ultimo = reserva.historial.last()
+        self.assertEqual((ultimo.estado_anterior, ultimo.estado_nuevo), ("pendiente", "retirada"))
+        self.assertEqual((ultimo.usuario, ultimo.origen, ultimo.nota), (self.vendedor, "personal", "Pagó en efectivo"))
+        detalle = self.client.get(reverse("carrito:detalle_reserva", args=[reserva.codigo]))
+        self.assertContains(detalle, "Pagó en efectivo")
+        self.assertContains(detalle, "vendedor")
+
+    def test_cancelacion_del_cliente_y_vencimiento_automatico_quedan_registrados(self):
+        reserva = self._reservar_como_cliente()
+        self.client.post(reverse("usuarios:cancelar_mi_reserva", args=[reserva.codigo]))
+        self.assertEqual(reserva.historial.last().origen, "cliente")
+        vieja = Reserva.objects.create(correo="v@v.cl", creada=timezone.now() - timedelta(hours=30))
+        Reserva.vencer_pendientes()
+        h = vieja.historial.get()
+        self.assertEqual((h.estado_nuevo, h.origen), ("vencida", "sistema"))
+
+    def test_el_cliente_no_ve_el_usuario_del_personal(self):
+        reserva = self._reservar_como_cliente()
+        reserva.cambiar_estado("retirada", usuario=self.vendedor, origen=HistorialReserva.Origen.PERSONAL)
+        respuesta = self.client.get(reverse("usuarios:mi_reserva", args=[reserva.codigo]))
+        self.assertContains(respuesta, "Personal de la tienda")
+        self.assertNotContains(respuesta, "vendedor")
+
+
+class ReportesReservasTest(TestCase):
+    def setUp(self):
+        self.vendedor = _personal()
+        ahora = timezone.now()
+        datos = [("retirada", 5000, 1), ("retirada", 3000, 2), ("vencida", 2000, 3), ("cancelada", 1000, 4),
+                 ("pendiente", 4000, 0), ("retirada", 9999, 60)]  # la última queda fuera del periodo de 30 días
+        for estado, total, dias in datos:
+            r = Reserva.objects.create(correo="c@c.cl", total=total, creada=ahora - timedelta(days=dias, minutes=1))
+            Reserva.objects.filter(pk=r.pk).update(estado=estado)
+            DetalleReserva.objects.create(reserva=r, nombre="Pan" if total != 1000 else "Leche", precio=total, cantidad=2)
+        self.client.login(username="vendedor", password="Clave-segura-7")
+
+    def test_requiere_permiso_de_reservas(self):
+        self.client.logout()
+        User.objects.create_user("cliente", password="Clave-segura-1")
+        self.client.login(username="cliente", password="Clave-segura-1")
+        self.assertEqual(self.client.get(reverse("carrito:reportes")).status_code, 403)
+
+    def test_indicadores_del_periodo(self):
+        ctx = self.client.get(reverse("carrito:reportes")).context
+        self.assertEqual(ctx["total"], 5)
+        self.assertEqual(ctx["monto_reservado"], 15000)
+        self.assertEqual(ctx["monto_retirado"], 8000)
+        self.assertEqual(ctx["tasa_retiro"], 50)  # 2 retiradas de 4 cerradas
+        self.assertEqual(list(ctx["top"])[0]["nombre"], "Pan")
+        self.assertEqual(list(ctx["top"])[0]["unidades"], 8)
+
+    def test_rango_de_fechas_personalizado(self):
+        hoy = timezone.localdate()
+        ctx = self.client.get(reverse("carrito:reportes"), {
+            "desde": (hoy - timedelta(days=90)).isoformat(), "hasta": hoy.isoformat()}).context
+        self.assertEqual(ctx["total"], 6)
+        ctx = self.client.get(reverse("carrito:reportes"), {"desde": "fecha-mala"}).context
+        self.assertEqual(ctx["total"], 5)  # una fecha inválida vuelve a los últimos 30 días
+
+    def test_descarga_csv_para_excel(self):
+        respuesta = self.client.get(reverse("carrito:reportes"), {"formato": "csv"})
+        self.assertEqual(respuesta["Content-Type"], "text/csv; charset=utf-8")
+        self.assertIn("attachment;", respuesta["Content-Disposition"])
+        texto = respuesta.content.decode("utf-8")
+        self.assertTrue(texto.startswith("﻿"))
+        filas = list(csv.reader(texto.lstrip("﻿").splitlines(), delimiter=";"))
+        self.assertEqual(filas[0][0], "Código")
+        self.assertEqual(len(filas), 1 + 5)
+
+
+@override_settings(DEFAULT_FROM_EMAIL="tienda@lostios.cl", STORE_EMAIL="reservas@lostios.cl")
+class StockDisponibleReservaTest(TestCase):
+    """MR-126: lo apartado en reservas pendientes no se puede volver a reservar."""
+
+    def setUp(self):
+        cat = Categoria.objects.create(nombre="Bebidas", descripcion="Jugos")
+        self.jugo = Productos.objects.create(nombre="Jugo", precio=990, cantidad=1, categoria=cat, umbral_minimo=1)
+
+    def _google_ok(self):
+        respuesta = MagicMock(); respuesta.json.return_value = {"success": True}
+        return patch("carrito.views.requests.post", return_value=respuesta)
+
+    def _enviar(self, client, correo):
+        with self._google_ok():
+            return client.post(reverse("carrito:enviar_correo"), {"correo": correo, "g-recaptcha-response": "t"})
+
+    def test_la_ultima_unidad_no_se_reserva_dos_veces(self):
+        otro = self.client_class()
+        self.client.get(reverse("carrito:agregar_producto", args=[self.jugo.id]))
+        otro.get(reverse("carrito:agregar_producto", args=[self.jugo.id]))   # ambos la tienen en el carrito
+        self.assertEqual(self._enviar(self.client, "a@a.cl").status_code, 200)
+        respuesta = self._enviar(otro, "b@b.cl")
+        self.assertRedirects(respuesta, reverse("carrito:index"))
+        self.assertEqual(Reserva.objects.count(), 1)
+        self.assertEqual(len(mail.outbox), 2)  # solo los correos de la primera reserva
+
+    def test_no_se_puede_agregar_lo_que_ya_esta_apartado(self):
+        r = Reserva.objects.create(correo="a@a.cl")
+        DetalleReserva.objects.create(reserva=r, producto=self.jugo, nombre="Jugo", precio=990, cantidad=1)
+        self.client.get(reverse("carrito:agregar_producto", args=[self.jugo.id]))
+        self.assertFalse(self.client.session.get("carrito"))
+        self.assertEqual(Productos.objects.con_disponible().get().stock_disponible, 0)
+
+    def test_cancelar_o_vencer_libera_el_stock(self):
+        r = Reserva.objects.create(correo="a@a.cl")
+        DetalleReserva.objects.create(reserva=r, producto=self.jugo, nombre="Jugo", precio=990, cantidad=1)
+        self.assertEqual(self.jugo.disponible, 0)
+        r.cambiar_estado("cancelada", origen=HistorialReserva.Origen.CLIENTE)
+        self.assertEqual(Productos.objects.get().disponible, 1)
+
+    def test_usa_el_precio_vigente_si_cambio_despues_de_agregar(self):
+        self.client.get(reverse("carrito:agregar_producto", args=[self.jugo.id]))
+        Productos.objects.filter(pk=self.jugo.pk).update(precio=1200)
+        respuesta = self._enviar(self.client, "a@a.cl")
+        self.assertRedirects(respuesta, reverse("carrito:index"))
+        self.assertEqual(Reserva.objects.count(), 0)
+        self.assertEqual(self.client.session["carrito"][str(self.jugo.id)]["precio"], 1200)
+        self._enviar(self.client, "a@a.cl")  # al reenviar, ya con el precio nuevo, se reserva
+        self.assertEqual(Reserva.objects.get().total, 1200)

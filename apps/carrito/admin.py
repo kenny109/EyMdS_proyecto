@@ -1,7 +1,6 @@
 from django.contrib import admin, messages
-from django.utils import timezone
 
-from .models import DetalleReserva, Reserva
+from .models import DetalleReserva, HistorialReserva, Reserva
 
 
 class DetalleReservaInline(admin.TabularInline):
@@ -14,6 +13,18 @@ class DetalleReservaInline(admin.TabularInline):
         return False
 
 
+class HistorialReservaInline(admin.TabularInline):
+    """MR-124: historial de cambios de estado, solo lectura."""
+    model = HistorialReserva
+    extra = 0
+    can_delete = False
+    fields = ("fecha", "descripcion", "origen", "usuario", "nota")
+    readonly_fields = fields
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+
 @admin.register(Reserva)
 class ReservaAdmin(admin.ModelAdmin):
     """MR-116: registro de reservas en el panel de administración."""
@@ -21,7 +32,7 @@ class ReservaAdmin(admin.ModelAdmin):
     list_filter = ("estado", "creada")
     search_fields = ("codigo", "correo", "cliente__usuario__username", "cliente__usuario__email")
     readonly_fields = ("codigo", "cliente", "correo", "total", "creada", "vence", "actualizada", "gestionada_por")
-    inlines = [DetalleReservaInline]
+    inlines = [DetalleReservaInline, HistorialReservaInline]
     actions = ["marcar_retirada", "marcar_cancelada", "marcar_vencidas"]
     date_hierarchy = "creada"
 
@@ -32,7 +43,11 @@ class ReservaAdmin(admin.ModelAdmin):
         if not request.user.has_perm("carrito.gestionar_reservas"):
             self.message_user(request, "No tienes permiso para gestionar reservas.", messages.ERROR)
             return
-        n = queryset.filter(estado__in=permitidos).update(estado=estado, gestionada_por=request.user, actualizada=timezone.now())
+        n = 0
+        for reserva in queryset.filter(estado__in=permitidos):
+            reserva.cambiar_estado(estado, usuario=request.user, origen=HistorialReserva.Origen.PERSONAL,
+                                   nota="Desde el panel de administración.")  # MR-124
+            n += 1
         self.message_user(request, f"{n} reserva(s) actualizada(s).", messages.SUCCESS)
 
     @admin.action(description="Marcar como retirada")

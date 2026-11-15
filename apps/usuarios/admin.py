@@ -25,3 +25,11 @@ class ClienteAdmin(admin.ModelAdmin):
     @admin.display(description="Reservas")
     def total_reservas(self, obj):
         return obj.reservas.count()
+
+
+@admin.register(models.Favorito)
+class FavoritoAdmin(admin.ModelAdmin):
+    """MR-123: qué productos guardan los clientes como favoritos."""
+    list_display = ("usuario", "producto", "creado")
+    search_fields = ("usuario__username", "producto__nombre")
+    list_filter = ("creado",)

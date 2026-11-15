@@ -38,11 +38,13 @@
                     {% endif %}
                     {% if perms.carrito.view_reserva %}
                     <li><a class="dropdown-item" href="{% url 'carrito:panel_reservas' %}"><i class="bi bi-journal-check"></i> Panel de reservas</a></li>
+                    <li><a class="dropdown-item" href="{% url 'carrito:reportes' %}"><i class="bi bi-bar-chart"></i> Reportes</a></li>
                     <li><hr class="dropdown-divider"></li>
                     {% endif %}
                     {% if not user.is_staff %}
                     <li><h6 class="dropdown-header">Mi cuenta</h6></li>
                     <li><a class="dropdown-item" href="{% url 'usuarios:mis_reservas' %}"><i class="bi bi-bag-check"></i> Mis reservas</a></li>
+                    <li><a class="dropdown-item" href="{% url 'usuarios:mis_favoritos' %}"><i class="bi bi-heart"></i> Mis favoritos{% if favoritos_ids %} ({{ favoritos_ids|length }}){% endif %}</a></li>
                     <li><a class="dropdown-item" href="{% url 'usuarios:mi_cuenta' %}"><i class="bi bi-person-gear"></i> Mis datos</a></li>
                     <li><hr class="dropdown-divider"></li>
                     {% endif %}

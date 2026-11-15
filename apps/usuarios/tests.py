@@ -48,3 +48,58 @@ class RegistroClienteTest(TestCase):
         self.assertRedirects(respuesta, reverse("usuarios:mi_cuenta"))
         user = User.objects.get(username="maria.perez")
         self.assertEqual((user.first_name, user.email, user.cliente.telefono), ("María José", "mj@correo.com", "+56933334444"))
+
+
+# --------------------------------------------------------------------------- #
+#  MR-123: favoritos del cliente
+# --------------------------------------------------------------------------- #
+from productos.models import Categoria, Productos
+from usuarios.models import Favorito
+
+
+class FavoritosTest(TestCase):
+    def setUp(self):
+        cat = Categoria.objects.create(nombre="Lácteos", descripcion="Leche")
+        self.leche = Productos.objects.create(nombre="Leche", precio=1100, cantidad=4, categoria=cat, umbral_minimo=1)
+        self.queso = Productos.objects.create(nombre="Queso", precio=3500, cantidad=4, categoria=cat, umbral_minimo=1)
+        self.ana = User.objects.create_user("ana", password="Clave-segura-1")
+        self.beto = User.objects.create_user("beto", password="Clave-segura-2")
+
+    def _alternar(self, producto, **extra):
+        return self.client.post(reverse("usuarios:alternar_favorito", args=[producto.id]), extra)
+
+    def test_agregar_y_quitar_favorito(self):
+        self.client.login(username="ana", password="Clave-segura-1")
+        self._alternar(self.leche)
+        self.assertTrue(Favorito.objects.filter(usuario=self.ana, producto=self.leche).exists())
+        self._alternar(self.leche)
+        self.assertFalse(Favorito.objects.filter(usuario=self.ana, producto=self.leche).exists())
+
+    def test_vuelve_a_la_pagina_de_origen(self):
+        self.client.login(username="ana", password="Clave-segura-1")
+        respuesta = self._alternar(self.leche, next="/productos/?orden=nuevos")
+        self.assertRedirects(respuesta, "/productos/?orden=nuevos", fetch_redirect_response=False)
+        respuesta = self._alternar(self.leche, next="https://sitio-malicioso.com/")
+        self.assertRedirects(respuesta, reverse("usuarios:mis_favoritos"), fetch_redirect_response=False)
+
+    def test_requiere_sesion_y_post(self):
+        respuesta = self._alternar(self.leche)
+        self.assertEqual(respuesta.status_code, 302)
+        self.assertIn(reverse("Home:login"), respuesta["Location"])
+        self.client.login(username="ana", password="Clave-segura-1")
+        self.assertEqual(self.client.get(reverse("usuarios:alternar_favorito", args=[self.leche.id])).status_code, 405)
+        self.assertEqual(Favorito.objects.count(), 0)
+
+    def test_cada_usuario_ve_solo_sus_favoritos(self):
+        Favorito.objects.create(usuario=self.ana, producto=self.leche)
+        Favorito.objects.create(usuario=self.beto, producto=self.queso)
+        self.client.login(username="ana", password="Clave-segura-1")
+        respuesta = self.client.get(reverse("usuarios:mis_favoritos"))
+        self.assertEqual([p.nombre for p in respuesta.context["productos"]], ["Leche"])
+
+    def test_catalogo_marca_los_favoritos(self):
+        Favorito.objects.create(usuario=self.ana, producto=self.leche)
+        self.client.login(username="ana", password="Clave-segura-1")
+        respuesta = self.client.get(reverse("productos:index"))
+        self.assertContains(respuesta, 'aria-label="Quitar Leche de favoritos"')
+        self.assertContains(respuesta, 'aria-label="Guardar Queso en favoritos"')

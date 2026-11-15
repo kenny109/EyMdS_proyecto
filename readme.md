@@ -141,3 +141,16 @@ Esta versión introduce un sitio web funcional con visualización de productos y
 - **MR-120 (Correctiva) – Stock de ventas:** el stock se descontaba en `clean()` (cada validación repetida descontaba otra vez) y no se devolvía al borrar/editar. Ahora se descuenta una sola vez al guardar, se ajusta al editar y se devuelve al borrar; un fallo del correo de stock bajo ya no impide registrar la venta.
 - **MR-121 (Perfectiva) – Vencimiento automático y cancelación:** las reservas pendientes con más de 24 h pasan solas a "Vencida" (y con `python manage.py vencer_reservas`); el cliente puede cancelar su reserva pendiente y la tienda recibe un aviso.
 - Tras actualizar: `python manage.py migrate`. Pruebas: `python manage.py test carrito productos home usuarios venta` (71 pruebas).
+
+---
+
+### Release Notes - Versión 2.3.0
+
+#### Fecha: 15 de noviembre de 2026
+
+- **MR-122 (Perfectiva) – Orden y disponibilidad en el catálogo:** el catálogo se puede ordenar por nombre, precio (menor/mayor) o más nuevos, y el interruptor "Solo con stock" oculta los productos agotados. Los filtros se mantienen al cambiar de categoría o de página.
+- **MR-123 (Perfectiva) – Favoritos:** el cliente guarda productos con el corazón de cada tarjeta o ficha y los ve en "Mis favoritos" (`/usuarios/favoritos/`). Nueva tabla `usuarios_favorito`.
+- **MR-124 (Perfectiva) – Historial de estados de la reserva:** cada cambio (creación, retiro, cancelación, vencimiento) queda registrado con fecha, origen (cliente, personal o automático), usuario y una nota opcional. Se ve en el panel, en "Mis reservas" y en el admin. Nueva tabla `carrito_historialreserva`; una migración crea el historial de las reservas existentes.
+- **MR-125 (Perfectiva) – Reportes de reservas:** pantalla `/carrito/reportes/` para el personal con filtro de fechas, totales, monto retirado, tasa de retiro, reservas por día, productos más reservados y descarga en CSV para Excel.
+- **MR-126 (Correctiva) – Stock apartado y precio vigente al reservar:** las unidades de reservas pendientes ya no se pueden volver a reservar (antes dos clientes podían reservar la última unidad), y la reserva usa el precio vigente del producto, no el que quedó guardado en el carrito.
+- Tras actualizar: `python manage.py migrate`. Pruebas: `python manage.py test carrito productos home usuarios venta` (94 pruebas).

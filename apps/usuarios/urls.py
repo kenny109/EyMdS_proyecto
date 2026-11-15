@@ -15,4 +15,7 @@ urlpatterns = [
     path("mis-reservas/", views.mis_reservas, name="mis_reservas"),
     path("mis-reservas/<str:codigo>/", views.mi_reserva, name="mi_reserva"),
     path("mis-reservas/<str:codigo>/cancelar/", views.cancelar_mi_reserva, name="cancelar_mi_reserva"),
+    # Favoritos (MR-123)
+    path("favoritos/", views.mis_favoritos, name="mis_favoritos"),
+    path("favoritos/<int:producto_id>/", views.alternar_favorito, name="alternar_favorito"),
 ]

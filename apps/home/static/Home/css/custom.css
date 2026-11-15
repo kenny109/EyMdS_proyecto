@@ -222,3 +222,30 @@ h1, h2, h3, h4, .lt-display { font-family: 'Poppins', 'Roboto', sans-serif; lett
 .lt-pin i { transform: rotate(45deg); font-size: 15px; }
 .leaflet-popup-content a { color: var(--lt-ink); font-weight: 600; display: inline-block; margin-top: .3rem; }
 @media (max-width: 575.98px) { .lt-mapa { height: 300px; } }
+
+/* ---------- MR-123 · Favoritos ---------- */
+.lt-fav-form { margin: 0; }
+.lt-fav { display: inline-flex; align-items: center; justify-content: center; gap: .35rem; border: 1px solid var(--lt-border); background: #fff; color: var(--lt-ink); border-radius: 999px; width: 2.2rem; height: 2.2rem; text-decoration: none; transition: transform .15s, color .15s; }
+.lt-fav:hover { color: #e11d48; transform: scale(1.08); }
+.lt-fav.is-on { color: #e11d48; border-color: #fecdd3; background: #fff1f2; }
+.lt-fav-card { position: absolute; top: .55rem; right: .55rem; z-index: 2; }
+.lt-fav-lg .lt-fav, a.lt-fav-lg { width: auto; height: auto; padding: .5rem 1.1rem; font-size: 1.1rem; }
+
+/* ---------- MR-124 · Historial de la reserva ---------- */
+.lt-timeline { list-style: none; margin: 0; padding: 0 0 0 1.25rem; border-left: 2px solid var(--lt-border); }
+.lt-timeline li { position: relative; padding: 0 0 1rem .75rem; }
+.lt-timeline li:last-child { padding-bottom: 0; }
+.lt-timeline li::before { content: ""; position: absolute; left: -1.83rem; top: .3rem; width: .85rem; height: .85rem; border-radius: 50%; background: #f59e0b; border: 2px solid #fff; box-shadow: 0 0 0 2px var(--lt-border); }
+.lt-timeline li.lt-tl-retirada::before { background: #16a34a; }
+.lt-timeline li.lt-tl-cancelada::before { background: #6b7280; }
+.lt-timeline li.lt-tl-vencida::before { background: #dc2626; }
+
+/* ---------- MR-125 · Reportes ---------- */
+.lt-bars { display: flex; align-items: flex-end; gap: 3px; height: 180px; padding-top: .5rem; border-bottom: 1px solid var(--lt-border); }
+.lt-bar { flex: 1; height: 100%; display: flex; align-items: flex-end; }
+.lt-bar-fill { display: block; width: 100%; min-height: 2px; background: var(--lt-ink); border-radius: 3px 3px 0 0; opacity: .85; }
+.lt-bar:hover .lt-bar-fill { opacity: 1; background: #f59e0b; }
+.lt-pb-pendiente { background: #f59e0b; }
+.lt-pb-retirada { background: #16a34a; }
+.lt-pb-cancelada { background: #6b7280; }
+.lt-pb-vencida { background: #dc2626; }

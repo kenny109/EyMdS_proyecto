@@ -34,3 +34,22 @@ class Cliente(models.Model):
     @property
     def correo(self):
         return self.usuario.email
+
+
+class Favorito(models.Model):
+    """MR-123: producto marcado como favorito por un usuario."""
+
+    usuario = models.ForeignKey("auth.User", on_delete=models.CASCADE, related_name="favoritos")
+    producto = models.ForeignKey("productos.Productos", on_delete=models.CASCADE, related_name="favoritos")
+    creado = models.DateTimeField("agregado el", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "favorito"
+        verbose_name_plural = "favoritos"
+        ordering = ("-creado",)
+        constraints = [
+            models.UniqueConstraint(fields=["usuario", "producto"], name="favorito_unico_por_usuario"),
+        ]
+
+    def __str__(self):
+        return f"{self.usuario.username} ♥ {self.producto.nombre}"

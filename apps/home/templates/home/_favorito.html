@@ -1,0 +1,14 @@
+{# Botón de favorito (MR-123). Uso: {% include 'home/_favorito.html' with producto=p clase="..." %} #}
+{% if user.is_authenticated %}
+<form method="post" action="{% url 'usuarios:alternar_favorito' producto.id %}" class="lt-fav-form {{ clase }}">
+    {% csrf_token %}
+    <input type="hidden" name="next" value="{{ request.get_full_path }}">
+    {% if producto.id in favoritos_ids %}
+    <button type="submit" class="lt-fav is-on" aria-pressed="true" aria-label="Quitar {{ producto.nombre }} de favoritos" title="Quitar de favoritos"><i class="bi bi-heart-fill"></i>{% if texto %}<span> En favoritos</span>{% endif %}</button>
+    {% else %}
+    <button type="submit" class="lt-fav" aria-pressed="false" aria-label="Guardar {{ producto.nombre }} en favoritos" title="Guardar en favoritos"><i class="bi bi-heart"></i>{% if texto %}<span> Guardar</span>{% endif %}</button>
+    {% endif %}
+</form>
+{% else %}
+<a href="{% url 'Home:login' %}?next={{ request.get_full_path|urlencode }}" class="lt-fav {{ clase }}" aria-label="Inicia sesión para guardar favoritos" title="Inicia sesión para guardar favoritos"><i class="bi bi-heart"></i>{% if texto %}<span> Guardar</span>{% endif %}</a>
+{% endif %}

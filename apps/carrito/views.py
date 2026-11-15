@@ -1,5 +1,7 @@
+import csv
 import logging
 import smtplib
+from datetime import datetime, time, timedelta
 
 import requests
 from django.conf import settings
@@ -8,7 +10,8 @@ from django.core.exceptions import ValidationError
 from django.core.mail import EmailMessage
 from django.core.validators import validate_email
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Q, Sum
+from django.http import HttpResponse
 from django.contrib.auth.decorators import permission_required
 from django.utils import timezone
 from django.shortcuts import get_object_or_404, redirect, render
@@ -16,7 +19,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from carrito.cart import Carrito
-from carrito.models import DetalleReserva, Reserva
+from carrito.models import DetalleReserva, HistorialReserva, Reserva, unidades_apartadas
 from productos.models import Productos
 
 logger = logging.getLogger(__name__)
@@ -110,33 +113,57 @@ def enviar_correo(request):
         messages.error(request, "No pudimos verificar que no eres un robot. Inténtalo de nuevo.")
         return redirect("carrito:index")
 
-    # 3. Revalidar stock contra la base de datos al momento de reservar
+    # 3 y 4. Revalidar stock y precio contra la base de datos y registrar la reserva (MR-116, MR-126).
+    #    Todo ocurre dentro de una sola transacción corta: la comprobación del stock disponible
+    #    y la creación de la reserva no pueden separarse, o dos clientes podrían apartar la
+    #    misma última unidad. No se mantiene abierta mientras se envían los correos.
+    cliente = getattr(request.user, "cliente", None) if request.user.is_authenticated else None
     ids = [int(k) for k in carrito_sesion.keys()]
-    en_bd = {p.id: p for p in Productos.objects.filter(id__in=ids)}
-    for key, item in carrito_sesion.items():
-        producto = en_bd.get(int(key))
-        if producto is None or item["cantidad"] > producto.cantidad:
+    with transaction.atomic():
+        en_bd = {p.id: p for p in Productos.objects.select_for_update().filter(id__in=ids)}
+        apartadas = unidades_apartadas(ids)
+        problemas, precio_cambiado = [], False
+        for key, item in carrito_sesion.items():
+            producto = en_bd.get(int(key))
             nombre = item.get("nombre", "un producto")
-            messages.error(request, f"El stock de «{nombre}» cambió. Ajusta tu carrito antes de reservar.")
+            if producto is None:
+                problemas.append(f"«{nombre}» ya no está disponible")
+                continue
+            disponible = max(producto.cantidad - apartadas.get(producto.id, 0), 0)
+            if item["cantidad"] > disponible:
+                problemas.append(
+                    f"de «{nombre}» quedan {disponible} unidad{'es' if disponible != 1 else ''} disponible{'s' if disponible != 1 else ''}"
+                )
+            if item["precio"] != producto.precio:
+                # El precio de la sesión quedó desactualizado: se corrige y se avisa antes de reservar
+                messages.warning(request, f"El precio de «{nombre}» cambió de ${item['precio']} a ${producto.precio}.")
+                item["precio"] = producto.precio
+                item["acumulado"] = producto.precio * item["cantidad"]
+                precio_cambiado = True
+        if problemas or precio_cambiado:
+            Carrito(request).guardar_carrito()
+            if problemas:
+                messages.error(request, "No pudimos reservar: " + "; ".join(problemas) + ". Ajusta tu carrito.")
+            else:
+                messages.info(request, "Actualizamos tu carrito con los precios vigentes. Revísalo y vuelve a enviar.")
             return redirect("carrito:index")
 
-    # 4. Registrar la reserva (MR-116). La transacción es corta: no se mantiene abierta
-    #    mientras se envían los correos, para no bloquear la base SQLite.
-    cliente = getattr(request.user, "cliente", None) if request.user.is_authenticated else None
-    with transaction.atomic():
         reserva = Reserva.objects.create(cliente=cliente, correo=correo)
         total = 0
         for key, item in carrito_sesion.items():
+            producto = en_bd[int(key)]
             DetalleReserva.objects.create(
-                reserva=reserva,
-                producto=en_bd.get(int(key)),
-                nombre=item["nombre"],
-                precio=item["precio"],
-                cantidad=item["cantidad"],
+                reserva=reserva, producto=producto, nombre=producto.nombre,
+                precio=producto.precio, cantidad=item["cantidad"],
             )
-            total += item["precio"] * item["cantidad"]
+            total += producto.precio * item["cantidad"]
         reserva.total = total
         reserva.save(update_fields=["total"])
+        HistorialReserva.objects.create(  # MR-124
+            reserva=reserva, estado_nuevo=Reserva.Estado.PENDIENTE,
+            usuario=request.user if request.user.is_authenticated else None,
+            origen=HistorialReserva.Origen.CLIENTE, nota="Solicitud enviada desde el carrito.",
+        )
 
     # 5. Enviar los correos. Si fallan, la reserva se elimina y el carrito se conserva.
     try:
@@ -222,7 +249,7 @@ def panel_reservas(request):
 
 @permission_required("carrito.view_reserva", raise_exception=True)
 def detalle_reserva(request, codigo):
-    reserva = get_object_or_404(Reserva.objects.prefetch_related("detalles"), codigo=codigo)
+    reserva = get_object_or_404(Reserva.objects.prefetch_related("detalles", "historial__usuario"), codigo=codigo)
     return render(request, "carrito/detalle_reserva.html", {"reserva": reserva, "estados": Reserva.Estado.choices})
 
 
@@ -240,8 +267,105 @@ def cambiar_estado_reserva(request, codigo):
     if nuevo not in TRANSICIONES.get(reserva.estado, set()):
         messages.error(request, f"La reserva {reserva.codigo} no puede pasar de «{reserva.get_estado_display()}» a ese estado.")
     else:
-        reserva.estado = nuevo
-        reserva.gestionada_por = request.user
-        reserva.save(update_fields=["estado", "gestionada_por", "actualizada"])
+        nota = (request.POST.get("nota") or "").strip()[:200]
+        reserva.cambiar_estado(nuevo, usuario=request.user, origen=HistorialReserva.Origen.PERSONAL, nota=nota)  # MR-124
         messages.success(request, f"Reserva {reserva.codigo}: {reserva.get_estado_display()}.")
     return _volver(request, "carrito:panel_reservas")
+
+
+# --------------------------------------------------------------------------- #
+#  Reportes de reservas para el vendedor (MR-125)
+# --------------------------------------------------------------------------- #
+def _rango_fechas(request):
+    """Lee ?desde=AAAA-MM-DD&hasta=AAAA-MM-DD. Por defecto, los últimos 30 días."""
+    hoy = timezone.localdate()
+
+    def leer(nombre, defecto):
+        try:
+            return datetime.strptime(request.GET.get(nombre, ""), "%Y-%m-%d").date()
+        except ValueError:
+            return defecto
+
+    desde = leer("desde", hoy - timedelta(days=29))
+    hasta = leer("hasta", hoy)
+    if desde > hasta:
+        desde, hasta = hasta, desde
+    tz = timezone.get_current_timezone()
+    inicio = timezone.make_aware(datetime.combine(desde, time.min), tz)
+    fin = timezone.make_aware(datetime.combine(hasta + timedelta(days=1), time.min), tz)
+    return desde, hasta, inicio, fin
+
+
+@permission_required("carrito.view_reserva", raise_exception=True)
+def reportes(request):
+    Reserva.vencer_pendientes()
+    desde, hasta, inicio, fin = _rango_fechas(request)
+    reservas = Reserva.objects.filter(creada__gte=inicio, creada__lt=fin)
+
+    if request.GET.get("formato") == "csv":
+        return _reservas_csv(reservas, desde, hasta)
+
+    por_estado = dict(reservas.values_list("estado").annotate(n=Count("id")))
+    montos = dict(reservas.values_list("estado").annotate(m=Sum("total")))
+    total = sum(por_estado.values())
+    cerradas = sum(por_estado.get(e, 0) for e in ("retirada", "vencida", "cancelada"))
+    tasa_retiro = round(100 * por_estado.get("retirada", 0) / cerradas) if cerradas else None
+
+    # Reservas por día (para el gráfico de barras)
+    conteo_dia = {}
+    for creada in reservas.values_list("creada", flat=True):
+        dia = timezone.localtime(creada).date()
+        conteo_dia[dia] = conteo_dia.get(dia, 0) + 1
+    dias, d = [], desde
+    while d <= hasta:
+        dias.append({"fecha": d, "n": conteo_dia.get(d, 0)})
+        d += timedelta(days=1)
+    maximo = max([x["n"] for x in dias] + [1])
+    for x in dias:
+        x["alto"] = round(100 * x["n"] / maximo)
+
+    top = (
+        DetalleReserva.objects.filter(reserva__in=reservas)
+        .values("nombre")
+        .annotate(unidades=Sum("cantidad"), reservas=Count("reserva", distinct=True))
+        .order_by("-unidades", "nombre")[:5]
+    )
+    return render(request, "carrito/reportes.html", {
+        "desde": desde, "hasta": hasta, "total": total,
+        "estados": [
+            {"valor": v, "nombre": n, "n": por_estado.get(v, 0), "monto": montos.get(v) or 0,
+             "pct": round(100 * por_estado.get(v, 0) / total) if total else 0}
+            for v, n in Reserva.Estado.choices
+        ],
+        "monto_reservado": sum(m or 0 for m in montos.values()),
+        "monto_retirado": montos.get("retirada") or 0,
+        "tasa_retiro": tasa_retiro,
+        "dias": dias, "maximo": maximo,
+        "top": top,
+        "rangos": [(texto, timezone.localdate() - timedelta(days=n), timezone.localdate())
+                   for texto, n in (("7 días", 6), ("30 días", 29), ("90 días", 89))],
+    })
+
+
+def _reservas_csv(reservas, desde, hasta):
+    """Descarga para Excel: separador «;» y BOM UTF-8 para que se vean bien las tildes."""
+    respuesta = HttpResponse(content_type="text/csv; charset=utf-8")
+    respuesta["Content-Disposition"] = f'attachment; filename="reservas_{desde:%Y%m%d}_{hasta:%Y%m%d}.csv"'
+    respuesta.write("\ufeff")
+    w = csv.writer(respuesta, delimiter=";")
+    w.writerow(["Código", "Creada", "Vence", "Estado", "Correo", "Cliente", "Productos", "Unidades", "Total", "Gestionada por"])
+    for r in reservas.select_related("cliente__usuario", "gestionada_por").prefetch_related("detalles").order_by("creada"):
+        detalles = list(r.detalles.all())
+        w.writerow([
+            r.codigo,
+            timezone.localtime(r.creada).strftime("%d/%m/%Y %H:%M"),
+            timezone.localtime(r.vence).strftime("%d/%m/%Y %H:%M"),
+            r.get_estado_display(),
+            r.correo,
+            str(r.cliente) if r.cliente else "",
+            ", ".join(f"{d.cantidad} x {d.nombre}" for d in detalles),
+            sum(d.cantidad for d in detalles),
+            r.total,
+            r.gestionada_por.username if r.gestionada_por else "",
+        ])
+    return respuesta

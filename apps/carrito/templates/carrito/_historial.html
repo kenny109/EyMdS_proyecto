@@ -1,0 +1,22 @@
+{# Línea de tiempo de estados de una reserva (MR-124). Uso: {% include 'carrito/_historial.html' with reserva=r cliente=True %} #}
+<div class="lt-panel mt-4">
+    <h2 class="h6 fw-bold mb-3"><i class="bi bi-clock-history"></i> Historial de la reserva</h2>
+    <ol class="lt-timeline">
+        {% for h in reserva.historial.all %}
+        <li class="lt-tl-{{ h.estado_nuevo }}">
+            <div class="d-flex flex-wrap justify-content-between gap-1">
+                <strong>{{ h.descripcion }}</strong>
+                <span class="text-muted small">{{ h.fecha|date:"d/m/Y H:i" }}</span>
+            </div>
+            <div class="small text-muted">
+                {% if h.origen == 'sistema' %}Automático
+                {% elif h.origen == 'cliente' %}{% if cliente %}Tú{% else %}Cliente{% if h.usuario %} · {{ h.usuario.username }}{% endif %}{% endif %}
+                {% else %}{% if cliente %}Personal de la tienda{% else %}{{ h.usuario.username|default:"Personal" }}{% endif %}{% endif %}
+                {% if h.nota %} · {{ h.nota }}{% endif %}
+            </div>
+        </li>
+        {% empty %}
+        <li><span class="text-muted small">Esta reserva es anterior al historial; no hay cambios registrados.</span></li>
+        {% endfor %}
+    </ol>
+</div>

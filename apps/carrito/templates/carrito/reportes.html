@@ -1,0 +1,89 @@
+{% extends 'home/base.html' %}
+{% load formato %}
+
+{% block HEAD_TITLE %}Reportes de reservas · Almacén Los Tíos{% endblock HEAD_TITLE %}
+
+{% block TITULO %}
+<h1>Reportes de reservas</h1>
+<p>Del {{ desde|date:"d/m/Y" }} al {{ hasta|date:"d/m/Y" }} · <a href="{% url 'carrito:panel_reservas' %}" class="text-white fw-semibold"><i class="bi bi-journal-check"></i> Volver al panel</a></p>
+{% endblock TITULO %}
+
+{% block BODY %}
+<div class="container py-4">
+    <!-- Filtro de fechas (MR-125) -->
+    <div class="lt-panel mb-4">
+        <form method="get" class="row g-2 align-items-end">
+            <div class="col-6 col-md-3"><label class="form-label small fw-semibold" for="desde">Desde</label><input type="date" id="desde" name="desde" value="{{ desde|date:'Y-m-d' }}" class="form-control"></div>
+            <div class="col-6 col-md-3"><label class="form-label small fw-semibold" for="hasta">Hasta</label><input type="date" id="hasta" name="hasta" value="{{ hasta|date:'Y-m-d' }}" class="form-control"></div>
+            <div class="col-md-2 d-grid"><button class="btn btn-lt-dark">Ver reporte</button></div>
+            <div class="col-md-4 d-flex flex-wrap gap-2 justify-content-md-end">
+                {% for texto, ini, fin in rangos %}
+                <a class="btn btn-sm btn-outline-dark btn-pill {% if ini == desde and fin == hasta %}active{% endif %}" href="?desde={{ ini|date:'Y-m-d' }}&hasta={{ fin|date:'Y-m-d' }}">{{ texto }}</a>
+                {% endfor %}
+                <a class="btn btn-sm btn-success btn-pill" href="?desde={{ desde|date:'Y-m-d' }}&hasta={{ hasta|date:'Y-m-d' }}&formato=csv"><i class="bi bi-filetype-csv"></i> Descargar Excel (CSV)</a>
+            </div>
+        </form>
+    </div>
+
+    <!-- Indicadores -->
+    <div class="row g-3 mb-4">
+        <div class="col-6 col-lg-3"><div class="lt-stat"><strong>{{ total }}</strong><span>Reservas en el periodo</span></div></div>
+        <div class="col-6 col-lg-3"><div class="lt-stat"><strong>${{ monto_reservado|pesos }}</strong><span>Monto reservado</span></div></div>
+        <div class="col-6 col-lg-3"><div class="lt-stat"><strong>${{ monto_retirado|pesos }}</strong><span>Monto retirado y pagado</span></div></div>
+        <div class="col-6 col-lg-3"><div class="lt-stat"><strong>{% if tasa_retiro is None %}—{% else %}{{ tasa_retiro }}%{% endif %}</strong><span>Tasa de retiro</span></div></div>
+    </div>
+
+    <div class="row g-4">
+        <div class="col-lg-7">
+            <div class="lt-panel h-100">
+                <h2 class="h6 fw-bold mb-3">Reservas por día</h2>
+                {% if total %}
+                <div class="lt-bars" role="img" aria-label="Gráfico de reservas por día">
+                    {% for d in dias %}
+                    <div class="lt-bar" title="{{ d.fecha|date:'d/m' }}: {{ d.n }} reserva{{ d.n|pluralize }}">
+                        <span class="lt-bar-fill" style="height: {{ d.alto }}%"></span>
+                    </div>
+                    {% endfor %}
+                </div>
+                <div class="d-flex justify-content-between small text-muted mt-1">
+                    <span>{{ desde|date:"d/m" }}</span><span>Máximo: {{ maximo }} por día</span><span>{{ hasta|date:"d/m" }}</span>
+                </div>
+                {% else %}
+                <p class="text-muted mb-0">No hay reservas en este periodo.</p>
+                {% endif %}
+            </div>
+        </div>
+        <div class="col-lg-5">
+            <div class="lt-panel h-100">
+                <h2 class="h6 fw-bold mb-3">Por estado</h2>
+                {% for e in estados %}
+                <div class="mb-3">
+                    <div class="d-flex justify-content-between small"><span>{{ e.nombre }}</span><span><strong>{{ e.n }}</strong> · ${{ e.monto|pesos }}</span></div>
+                    <div class="progress" style="height: 8px;"><div class="progress-bar lt-pb-{{ e.valor }}" style="width: {{ e.pct }}%"></div></div>
+                </div>
+                {% endfor %}
+                <p class="small text-muted mb-0">La tasa de retiro considera solo las reservas ya cerradas (retiradas, vencidas o canceladas).</p>
+            </div>
+        </div>
+        <div class="col-12">
+            <div class="lt-panel">
+                <h2 class="h6 fw-bold mb-3">Productos más reservados</h2>
+                {% if top %}
+                <div class="table-responsive">
+                    <table class="lt-table">
+                        <thead><tr><th>#</th><th>Producto</th><th class="text-end">Unidades</th><th class="text-end">En reservas</th></tr></thead>
+                        <tbody>
+                        {% for p in top %}
+                        <tr><td>{{ forloop.counter }}</td><td>{{ p.nombre }}</td><td class="text-end fw-bold">{{ p.unidades }}</td><td class="text-end">{{ p.reservas }}</td></tr>
+                        {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% else %}
+                <p class="text-muted mb-0">Sin datos en este periodo.</p>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock BODY %}

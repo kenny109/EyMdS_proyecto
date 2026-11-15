@@ -1,0 +1,27 @@
+{% extends 'home/base.html' %}
+
+{% block HEAD_TITLE %}Mis favoritos · Almacén Los Tíos{% endblock HEAD_TITLE %}
+
+{% block TITULO %}
+<h1>Mis favoritos</h1>
+<p>Los productos que guardaste para reservar después</p>
+{% endblock TITULO %}
+
+{% block BODY %}
+<div class="container py-4 py-lg-5">
+    {% if productos %}
+    <div class="row g-3 g-md-4">
+        {% for producto in productos %}
+        <div class="col-6 col-md-4 col-lg-3">{% include 'home/card.html' with producto=producto %}</div>
+        {% endfor %}
+    </div>
+    {% else %}
+    <div class="lt-panel lt-empty">
+        <i class="bi bi-heart"></i>
+        <h4 class="mt-3 fw-bold">Aún no tienes favoritos</h4>
+        <p class="text-muted">Toca el corazón de cualquier producto del catálogo para guardarlo aquí.</p>
+        <a href="{% url 'productos:index' %}" class="btn btn-lt btn-pill px-4">Ir al catálogo</a>
+    </div>
+    {% endif %}
+</div>
+{% endblock BODY %}

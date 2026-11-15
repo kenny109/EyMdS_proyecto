@@ -15,8 +15,8 @@ def home(request: HttpRequest) -> HttpResponse:
     """Página de inicio (MR-113): categorías y productos destacados desde la BD."""
     contexto = {
         "categorias": Categoria.objects.order_by("nombre"),
-        "destacados": Productos.objects.select_related("categoria")
-        .filter(cantidad__gt=0)
+        "destacados": Productos.objects.con_disponible().select_related("categoria")
+        .filter(stock_disponible__gt=0)
         .order_by("-fecha_ingreso", "-id")[:4],
         "tiendas": Tienda.objects.filter(activa=True),
     }

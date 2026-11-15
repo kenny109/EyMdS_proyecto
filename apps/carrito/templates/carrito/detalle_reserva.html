@@ -11,7 +11,10 @@
 {% block BODY %}
 <div class="container py-4 py-lg-5">
     <div class="row g-4">
-        <div class="col-lg-7">{% include 'carrito/_tabla_detalle.html' with reserva=reserva %}</div>
+        <div class="col-lg-7">
+            {% include 'carrito/_tabla_detalle.html' with reserva=reserva %}
+            {% include 'carrito/_historial.html' with reserva=reserva %}
+        </div>
         <div class="col-lg-5">
             <div class="lt-panel">
                 <div class="mb-3">{% include 'carrito/_estado.html' with r=reserva %}</div>
@@ -26,6 +29,8 @@
                 {% if reserva.estado == 'pendiente' or reserva.estado == 'vencida' %}
                 <form method="post" action="{% url 'carrito:cambiar_estado_reserva' reserva.codigo %}?next={{ request.get_full_path|urlencode }}" class="d-grid gap-2">
                     {% csrf_token %}
+                    <label for="nota" class="form-label small text-muted mb-0">Nota para el historial (opcional)</label>
+                    <input type="text" name="nota" id="nota" maxlength="200" class="form-control form-control-sm" placeholder="Ej.: pagó en efectivo, llamó para avisar...">
                     <button name="estado" value="retirada" class="btn btn-success"><i class="bi bi-check2"></i> Marcar como retirada</button>
                     {% if reserva.estado == 'pendiente' %}<button name="estado" value="vencida" class="btn btn-outline-danger">Marcar como vencida</button>{% endif %}
                     <button name="estado" value="cancelada" class="btn btn-outline-secondary">Cancelar reserva</button>
