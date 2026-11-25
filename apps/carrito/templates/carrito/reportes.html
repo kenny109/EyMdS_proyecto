@@ -5,7 +5,7 @@
 
 {% block TITULO %}
 <h1>Reportes de reservas</h1>
-<p>Del {{ desde|date:"d/m/Y" }} al {{ hasta|date:"d/m/Y" }} · <a href="{% url 'carrito:panel_reservas' %}" class="text-white fw-semibold"><i class="bi bi-journal-check"></i> Volver al panel</a></p>
+<p>Del {{ desde|date:"d/m/Y" }} al {{ hasta|date:"d/m/Y" }}{% if tienda_activa %} · {{ tienda_activa.nombre }}{% endif %} · <a href="{% url 'carrito:panel_reservas' %}" class="text-white fw-semibold"><i class="bi bi-journal-check"></i> Volver al panel</a></p>
 {% endblock TITULO %}
 
 {% block BODY %}
@@ -15,12 +15,16 @@
         <form method="get" class="row g-2 align-items-end">
             <div class="col-6 col-md-3"><label class="form-label small fw-semibold" for="desde">Desde</label><input type="date" id="desde" name="desde" value="{{ desde|date:'Y-m-d' }}" class="form-control"></div>
             <div class="col-6 col-md-3"><label class="form-label small fw-semibold" for="hasta">Hasta</label><input type="date" id="hasta" name="hasta" value="{{ hasta|date:'Y-m-d' }}" class="form-control"></div>
-            <div class="col-md-2 d-grid"><button class="btn btn-lt-dark">Ver reporte</button></div>
-            <div class="col-md-4 d-flex flex-wrap gap-2 justify-content-md-end">
+            <div class="col-md-3"><label class="form-label small fw-semibold" for="tienda">Tienda</label>
+                <select id="tienda" name="tienda" class="form-select"><option value="">Todas</option>
+                {% for t in tiendas %}<option value="{{ t.id }}" {% if tienda_activa and tienda_activa.id == t.id %}selected{% endif %}>{{ t.nombre }}</option>{% endfor %}
+                </select></div>
+            <div class="col-md-3 d-grid"><button class="btn btn-lt-dark">Ver reporte</button></div>
+            <div class="col-12 d-flex flex-wrap gap-2 justify-content-md-end">
                 {% for texto, ini, fin in rangos %}
-                <a class="btn btn-sm btn-outline-dark btn-pill {% if ini == desde and fin == hasta %}active{% endif %}" href="?desde={{ ini|date:'Y-m-d' }}&hasta={{ fin|date:'Y-m-d' }}">{{ texto }}</a>
+                <a class="btn btn-sm btn-outline-dark btn-pill {% if ini == desde and fin == hasta %}active{% endif %}" href="?desde={{ ini|date:'Y-m-d' }}&hasta={{ fin|date:'Y-m-d' }}{% if tienda_activa %}&tienda={{ tienda_activa.id }}{% endif %}">{{ texto }}</a>
                 {% endfor %}
-                <a class="btn btn-sm btn-success btn-pill" href="?desde={{ desde|date:'Y-m-d' }}&hasta={{ hasta|date:'Y-m-d' }}&formato=csv"><i class="bi bi-filetype-csv"></i> Descargar Excel (CSV)</a>
+                <a class="btn btn-sm btn-success btn-pill" href="?desde={{ desde|date:'Y-m-d' }}&hasta={{ hasta|date:'Y-m-d' }}{% if tienda_activa %}&tienda={{ tienda_activa.id }}{% endif %}&formato=csv"><i class="bi bi-filetype-csv"></i> Descargar Excel (CSV)</a>
             </div>
         </form>
     </div>
@@ -65,6 +69,21 @@
                 <p class="small text-muted mb-0">La tasa de retiro considera solo las reservas ya cerradas (retiradas, vencidas o canceladas).</p>
             </div>
         </div>
+        {% if not tienda_activa and por_tienda %}
+        <div class="col-12">
+            <div class="lt-panel">
+                <h2 class="h6 fw-bold mb-3">Por tienda de retiro</h2>
+                <div class="table-responsive">
+                    <table class="lt-table">
+                        <thead><tr><th>Tienda</th><th class="text-end">Reservas</th><th class="text-end">Monto</th></tr></thead>
+                        <tbody>
+                        {% for f in por_tienda %}<tr><td>{{ f.tienda__nombre|default:"Sin tienda (reservas anteriores)" }}</td><td class="text-end fw-bold">{{ f.n }}</td><td class="text-end">${{ f.monto|default:0|pesos }}</td></tr>{% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+        {% endif %}
         <div class="col-12">
             <div class="lt-panel">
                 <h2 class="h6 fw-bold mb-3">Productos más reservados</h2>

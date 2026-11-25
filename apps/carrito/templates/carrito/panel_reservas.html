@@ -11,9 +11,9 @@
 {% block BODY %}
 <div class="container py-4">
     <div class="row g-3 mb-4">
-        <div class="col-6 col-lg"><a href="?" class="lt-stat {% if not estado_activo %}active{% endif %}"><strong>{{ reservas|length }}</strong><span>{% if estado_activo or consulta %}Resultados{% else %}Todas{% endif %}</span></a></div>
+        <div class="col-6 col-lg"><a href="?{% if tienda_activa %}tienda={{ tienda_activa.id }}{% endif %}" class="lt-stat {% if not estado_activo %}active{% endif %}"><strong>{{ reservas|length }}</strong><span>{% if estado_activo or consulta %}Resultados{% else %}Todas{% endif %}</span></a></div>
         {% for valor, nombre in estados %}
-        <div class="col-6 col-lg"><a href="?estado={{ valor }}" class="lt-stat {% if estado_activo == valor %}active{% endif %}"><strong>{% for k, v in conteo.items %}{% if k == valor %}{{ v }}{% endif %}{% endfor %}</strong><span>{{ nombre }}</span></a></div>
+        <div class="col-6 col-lg"><a href="?estado={{ valor }}{% if tienda_activa %}&tienda={{ tienda_activa.id }}{% endif %}" class="lt-stat {% if estado_activo == valor %}active{% endif %}"><strong>{% for k, v in conteo.items %}{% if k == valor %}{{ v }}{% endif %}{% endfor %}</strong><span>{{ nombre }}</span></a></div>
         {% endfor %}
     </div>
     {% if por_vencer %}
@@ -23,18 +23,26 @@
     <div class="lt-panel">
         <form method="get" class="row g-2 mb-3">
             {% if estado_activo %}<input type="hidden" name="estado" value="{{ estado_activo }}">{% endif %}
-            <div class="col-md-6"><input type="search" name="q" value="{{ consulta }}" class="form-control" placeholder="Buscar por código o correo..."></div>
+            <div class="col-md-5"><input type="search" name="q" value="{{ consulta }}" class="form-control" placeholder="Buscar por código o correo..."></div>
+            <!-- Filtro por tienda de retiro (MR-128) -->
+            <div class="col-md-3">
+                <select name="tienda" class="form-select" aria-label="Filtrar por tienda" onchange="this.form.submit()">
+                    <option value="">Todas las tiendas</option>
+                    {% for t in tiendas %}<option value="{{ t.id }}" {% if tienda_activa and tienda_activa.id == t.id %}selected{% endif %}>{{ t.nombre }}</option>{% endfor %}
+                </select>
+            </div>
             <div class="col-md-2"><button class="btn btn-lt-dark w-100">Buscar</button></div>
         </form>
         {% if reservas %}
         <div class="table-responsive">
             <table class="lt-table">
-                <thead><tr><th>Código</th><th>Cliente</th><th>Creada</th><th>Vence</th><th class="text-end">Total</th><th>Estado</th><th class="text-end">Acciones</th></tr></thead>
+                <thead><tr><th>Código</th><th>Cliente</th><th>Tienda</th><th>Creada</th><th>Vence</th><th class="text-end">Total</th><th>Estado</th><th class="text-end">Acciones</th></tr></thead>
                 <tbody>
                 {% for r in reservas %}
                 <tr>
                     <td><a href="{% url 'carrito:detalle_reserva' r.codigo %}" class="fw-bold text-dark" style="font-family: Consolas, monospace;">{{ r.codigo }}</a></td>
                     <td>{{ r.correo }}{% if r.cliente %}<br><span class="small text-muted"><i class="bi bi-person-check"></i> {{ r.cliente }}</span>{% endif %}</td>
+                    <td>{{ r.tienda.nombre|default:"—" }}</td>
                     <td>{{ r.creada|date:"d/m H:i" }}</td>
                     <td>{{ r.vence|date:"d/m H:i" }}</td>
                     <td class="text-end fw-semibold">${{ r.total|pesos }}</td>

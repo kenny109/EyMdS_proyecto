@@ -26,6 +26,11 @@ class Venta(models.Model):
     vendedor = models.ForeignKey(Vendedor, on_delete=models.DO_NOTHING)
     precio_total = models.PositiveIntegerField(editable=False, null=True)
     fecha_venta = models.DateTimeField(default=timezone.now, editable=False)
+    # MR-127: reserva que originó la venta (vacío si se registró a mano en el admin)
+    reserva = models.OneToOneField(
+        "carrito.Reserva", on_delete=models.SET_NULL, null=True, blank=True, related_name="venta",
+        verbose_name="reserva de origen",
+    )
 
     def actualizar_precio_total(self):
         if self.pk is not None:  # Verifica si ya tiene una clave primaria asignada
@@ -94,7 +99,8 @@ class VentaProducto(models.Model):
                 Productos.objects.filter(pk=self.producto_id).update(cantidad=F("cantidad") - delta)
                 self.producto.refresh_from_db(fields=["cantidad"])
         if delta > 0:
-            self._avisar_stock_bajo()
+            # Se envía al terminar la transacción, para no retener la base de datos durante el SMTP
+            transaction.on_commit(self._avisar_stock_bajo)
         self.venta.actualizar_precio_total()
         self.venta.save()
 

@@ -154,3 +154,15 @@ Esta versión introduce un sitio web funcional con visualización de productos y
 - **MR-125 (Perfectiva) – Reportes de reservas:** pantalla `/carrito/reportes/` para el personal con filtro de fechas, totales, monto retirado, tasa de retiro, reservas por día, productos más reservados y descarga en CSV para Excel.
 - **MR-126 (Correctiva) – Stock apartado y precio vigente al reservar:** las unidades de reservas pendientes ya no se pueden volver a reservar (antes dos clientes podían reservar la última unidad), y la reserva usa el precio vigente del producto, no el que quedó guardado en el carrito.
 - Tras actualizar: `python manage.py migrate`. Pruebas: `python manage.py test carrito productos home usuarios venta` (94 pruebas).
+
+---
+
+### Release Notes - Versión 2.4.0
+
+#### Fecha: 24 de noviembre de 2026
+
+- **MR-127 (Correctiva) – Venta y descuento de stock al retirar:** al marcar una reserva como "Retirada" (panel o admin) se registra automáticamente la venta con sus productos, se descuenta el stock y se cobra el precio reservado. Si no hay stock físico suficiente, no se entrega y se avisa qué falta. Nuevo campo `venta.reserva`.
+- **MR-128 (Perfectiva) – Tienda de retiro:** el cliente elige en qué tienda retira al enviar la reserva (se sugiere la última que usó). La tienda aparece en la confirmación, los correos, "Mis reservas", el panel, el admin y los reportes, que además se pueden filtrar por tienda. Nuevo campo `reserva.tienda`.
+- **MR-129 (Perfectiva) – Avisos por correo al cliente:** el cliente recibe un correo cuando la tienda marca su reserva como retirada o la cancela (con la nota, si la hay) y cuando vence. Además recibe un recordatorio `RECORDATORIO_HORAS_ANTES` horas antes de que venza (por defecto 4). El comando `python manage.py vencer_reservas` vence y envía los recordatorios; conviene programarlo cada hora.
+- **MR-130 (Preventiva) – Protección contra intentos de contraseña:** tras 5 contraseñas incorrectas seguidas del mismo usuario desde la misma IP, el inicio de sesión (del sitio y de `/admin/`) se bloquea 15 minutos. Los intentos quedan en el admin ("Intentos fallidos de inicio de sesión"), desde donde se puede desbloquear. Configurable con `LOGIN_MAX_INTENTOS` y `LOGIN_BLOQUEO_MINUTOS`.
+- Tras actualizar: `python manage.py migrate`. Pruebas: `python manage.py test carrito productos home usuarios venta` (116 pruebas).

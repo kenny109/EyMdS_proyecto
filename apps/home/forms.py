@@ -6,7 +6,10 @@ from django.contrib.auth.forms import (
     SetPasswordForm,
     UserCreationForm,
 )
+from django.contrib.admin.forms import AdminAuthenticationForm
 from django.contrib.auth.models import User
+
+from .seguridad import BloqueoLoginMixin
 
 
 def _estilizar(form, placeholders):
@@ -21,7 +24,7 @@ def _estilizar(form, placeholders):
         campo.widget.attrs.update({"class": clases, "placeholder": placeholders.get(nombre, campo.label)})
 
 
-class CustomAuthenticationForm(AuthenticationForm):
+class CustomAuthenticationForm(BloqueoLoginMixin, AuthenticationForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["username"].label = "Usuario"
@@ -84,3 +87,7 @@ class CambiarPasswordForm(PasswordChangeForm):
         self.fields["new_password1"].help_text = ""
         _estilizar(self, {"old_password": "Tu contraseña actual", "new_password1": "Mínimo 8 caracteres",
                           "new_password2": "Repite la contraseña"})
+
+
+class AdminLoginBloqueoForm(BloqueoLoginMixin, AdminAuthenticationForm):
+    """MR-130: el login del panel de administración también se bloquea tras varios intentos."""

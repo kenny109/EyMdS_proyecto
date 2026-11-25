@@ -105,7 +105,7 @@ def mi_cuenta(request: HttpRequest) -> HttpResponse:
 def mis_reservas(request: HttpRequest) -> HttpResponse:
     Reserva.vencer_pendientes()  # MR-121
     cliente = _cliente_de(request)
-    reservas = cliente.reservas.prefetch_related("detalles")
+    reservas = cliente.reservas.select_related("tienda").prefetch_related("detalles")
     return render(request, "usuarios/mis_reservas.html", {"reservas": reservas})
 
 
@@ -114,7 +114,7 @@ def mi_reserva(request: HttpRequest, codigo: str) -> HttpResponse:
     Reserva.vencer_pendientes()  # MR-121
     # Permiso (MR-116): un cliente solo puede ver sus propias reservas; las de otros dan 404.
     reserva = get_object_or_404(
-        Reserva.objects.prefetch_related("detalles", "historial"), codigo=codigo, cliente__usuario=request.user
+        Reserva.objects.select_related("tienda").prefetch_related("detalles", "historial"), codigo=codigo, cliente__usuario=request.user
     )
     return render(request, "usuarios/mi_reserva.html", {"reserva": reserva})
 

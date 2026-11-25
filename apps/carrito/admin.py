@@ -1,6 +1,6 @@
 from django.contrib import admin, messages
 
-from .models import DetalleReserva, HistorialReserva, Reserva
+from .models import DetalleReserva, HistorialReserva, Reserva, StockInsuficiente
 
 
 class DetalleReservaInline(admin.TabularInline):
@@ -28,10 +28,11 @@ class HistorialReservaInline(admin.TabularInline):
 @admin.register(Reserva)
 class ReservaAdmin(admin.ModelAdmin):
     """MR-116: registro de reservas en el panel de administración."""
-    list_display = ("codigo", "correo", "cliente", "total", "estado", "creada", "vence", "gestionada_por")
-    list_filter = ("estado", "creada")
+    list_display = ("codigo", "correo", "cliente", "tienda", "total", "estado", "creada", "vence", "gestionada_por")
+    list_filter = ("estado", "tienda", "creada")
     search_fields = ("codigo", "correo", "cliente__usuario__username", "cliente__usuario__email")
-    readonly_fields = ("codigo", "cliente", "correo", "total", "creada", "vence", "actualizada", "gestionada_por")
+    readonly_fields = ("codigo", "cliente", "correo", "tienda", "total", "creada", "vence", "actualizada", "gestionada_por",
+                       "recordatorio_enviado")
     inlines = [DetalleReservaInline, HistorialReservaInline]
     actions = ["marcar_retirada", "marcar_cancelada", "marcar_vencidas"]
     date_hierarchy = "creada"
@@ -45,9 +46,12 @@ class ReservaAdmin(admin.ModelAdmin):
             return
         n = 0
         for reserva in queryset.filter(estado__in=permitidos):
-            reserva.cambiar_estado(estado, usuario=request.user, origen=HistorialReserva.Origen.PERSONAL,
-                                   nota="Desde el panel de administración.")  # MR-124
-            n += 1
+            try:
+                reserva.cambiar_estado(estado, usuario=request.user, origen=HistorialReserva.Origen.PERSONAL,
+                                       nota="Desde el panel de administración.")  # MR-124
+                n += 1
+            except StockInsuficiente as error:  # MR-127
+                self.message_user(request, f"{reserva.codigo}: {error}", messages.ERROR)
         self.message_user(request, f"{n} reserva(s) actualizada(s).", messages.SUCCESS)
 
     @admin.action(description="Marcar como retirada")

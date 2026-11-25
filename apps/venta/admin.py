@@ -10,7 +10,8 @@ class VentaProductoInline(admin.TabularInline):
     model = VentaProducto
 
 class VentaAdmin(admin.ModelAdmin):
-    list_display = ('id', 'get_productos', 'get_cantidad', 'precio_total', 'fecha_venta')
+    list_display = ('id', 'get_productos', 'get_cantidad', 'precio_total', 'fecha_venta', 'reserva')
+    readonly_fields = ('reserva',)  # MR-127: las ventas de reservas se crean solas al marcar «retirada»
 
     def get_productos(self, obj):
         return ", ".join([vp.producto.nombre for vp in obj.ventaproducto_set.all()])

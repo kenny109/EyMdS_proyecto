@@ -5,6 +5,12 @@ from productos.models import Productos, Categoria
 from carrito.cart import Carrito
 
 
+
+def _tienda_id():
+    """MR-128: la reserva necesita tienda de retiro (las crea la migración home.0002)."""
+    from home.models import Tienda
+    return Tienda.objects.filter(activa=True).values_list("id", flat=True).first()
+
 class CarritoTestCase(TestCase):
     def setUp(self):
         # Creamos una request "falsa" con sesión, porque Carrito la necesita
@@ -100,7 +106,7 @@ class ReservaCarritoTest(TestCase):
 
     def _reservar(self, correo="cliente@correo.com", token="token"):
         return self.client.post(
-            reverse("carrito:enviar_correo"), {"correo": correo, "g-recaptcha-response": token}
+            reverse("carrito:enviar_correo"), {"correo": correo, "g-recaptcha-response": token, "tienda": _tienda_id()}
         )
 
     def test_token_falso_es_rechazado(self):
@@ -203,7 +209,7 @@ class RegistroReservasTest(TestCase):
         self.client.get(reverse("carrito:agregar_producto", args=[self.jugo.id]))
         self.client.get(reverse("carrito:agregar_producto", args=[self.agua.id]))
         with self._google_ok():
-            return self.client.post(reverse("carrito:enviar_correo"), {"correo": correo, "g-recaptcha-response": "t"})
+            return self.client.post(reverse("carrito:enviar_correo"), {"correo": correo, "g-recaptcha-response": "t", "tienda": _tienda_id()})
 
     def test_reserva_queda_registrada_con_detalle_y_codigo(self):
         respuesta = self._reservar()
@@ -366,7 +372,7 @@ class HistorialReservaTest(TestCase):
         self.client.get(reverse("carrito:agregar_producto", args=[self.jugo.id]))
         respuesta = MagicMock(); respuesta.json.return_value = {"success": True}
         with patch("carrito.views.requests.post", return_value=respuesta):
-            self.client.post(reverse("carrito:enviar_correo"), {"correo": "c@c.cl", "g-recaptcha-response": "t"})
+            self.client.post(reverse("carrito:enviar_correo"), {"correo": "c@c.cl", "g-recaptcha-response": "t", "tienda": _tienda_id()})
         return Reserva.objects.get()
 
     def test_la_reserva_nace_con_su_primer_registro(self):
@@ -464,7 +470,7 @@ class StockDisponibleReservaTest(TestCase):
 
     def _enviar(self, client, correo):
         with self._google_ok():
-            return client.post(reverse("carrito:enviar_correo"), {"correo": correo, "g-recaptcha-response": "t"})
+            return client.post(reverse("carrito:enviar_correo"), {"correo": correo, "g-recaptcha-response": "t", "tienda": _tienda_id()})
 
     def test_la_ultima_unidad_no_se_reserva_dos_veces(self):
         otro = self.client_class()
@@ -499,3 +505,204 @@ class StockDisponibleReservaTest(TestCase):
         self.assertEqual(self.client.session["carrito"][str(self.jugo.id)]["precio"], 1200)
         self._enviar(self.client, "a@a.cl")  # al reenviar, ya con el precio nuevo, se reserva
         self.assertEqual(Reserva.objects.get().total, 1200)
+
+
+# --------------------------------------------------------------------------- #
+#  MR-127: venta al retirar · MR-128: tienda de retiro · MR-129: avisos al cliente
+# --------------------------------------------------------------------------- #
+from home.models import Tienda
+from venta.models import Venta, Vendedor
+
+
+def _reserva(producto, cantidad=2, correo="cli@correo.cl", horas=0, tienda=None):
+    r = Reserva.objects.create(correo=correo, creada=timezone.now() - timedelta(hours=horas),
+                               tienda=tienda or Tienda.objects.first())
+    DetalleReserva.objects.create(reserva=r, producto=producto, nombre=producto.nombre,
+                                  precio=producto.precio, cantidad=cantidad)
+    Reserva.objects.filter(pk=r.pk).update(total=producto.precio * cantidad)
+    r.refresh_from_db()
+    HistorialReserva.objects.create(reserva=r, estado_nuevo="pendiente", origen="cliente")
+    return r
+
+
+@override_settings(DEFAULT_FROM_EMAIL="tienda@lostios.cl", STORE_EMAIL="reservas@lostios.cl")
+class VentaAlRetirarTest(TestCase):
+    """MR-127: marcar «retirada» registra la venta y descuenta el stock."""
+
+    def setUp(self):
+        cat = Categoria.objects.create(nombre="Bebidas", descripcion="Jugos")
+        self.jugo = Productos.objects.create(nombre="Jugo", precio=990, cantidad=10, categoria=cat, umbral_minimo=1)
+        self.vendedor = _personal()
+        self.client.login(username="vendedor", password="Clave-segura-7")
+
+    def _retirar(self, reserva):
+        return self.client.post(reverse("carrito:cambiar_estado_reserva", args=[reserva.codigo]), {"estado": "retirada"})
+
+    def test_retirar_crea_la_venta_y_descuenta_stock(self):
+        r = _reserva(self.jugo, 3)
+        self._retirar(r)
+        r.refresh_from_db()
+        self.assertEqual(r.estado, "retirada")
+        venta = Venta.objects.get(reserva=r)
+        self.assertEqual(venta.vendedor.usuario, self.vendedor)
+        self.assertEqual(venta.precio_total, 2970)
+        self.assertEqual([(vp.producto, vp.cantidad) for vp in venta.ventaproducto_set.all()], [(self.jugo, 3)])
+        self.assertEqual(Productos.objects.get().cantidad, 7)
+
+    def test_cobra_el_precio_reservado_aunque_haya_cambiado(self):
+        r = _reserva(self.jugo, 2)
+        Productos.objects.filter(pk=self.jugo.pk).update(precio=1500)
+        self._retirar(r)
+        self.assertEqual(Venta.objects.get(reserva=r).precio_total, 1980)
+
+    def test_sin_stock_fisico_no_se_entrega_ni_cambia_nada(self):
+        r = _reserva(self.jugo, 4)
+        Productos.objects.filter(pk=self.jugo.pk).update(cantidad=2)
+        respuesta = self.client.post(reverse("carrito:cambiar_estado_reserva", args=[r.codigo]),
+                                     {"estado": "retirada"}, follow=True)
+        self.assertContains(respuesta, "No hay stock suficiente")
+        r.refresh_from_db()
+        self.assertEqual(r.estado, "pendiente")
+        self.assertFalse(Venta.objects.exists())
+        self.assertEqual(Productos.objects.get().cantidad, 2)
+        self.assertEqual(r.historial.count(), 1)
+
+    def test_retiro_tardio_desde_vencida_tambien_registra_venta(self):
+        r = _reserva(self.jugo, 1)
+        Reserva.objects.filter(pk=r.pk).update(estado="vencida")
+        self._retirar(r)
+        self.assertTrue(Venta.objects.filter(reserva=r).exists())
+        self.assertEqual(Productos.objects.get().cantidad, 9)
+
+    def test_accion_del_admin_tambien_registra_venta(self):
+        admin_user = User.objects.create_superuser("jefe", "j@j.cl", "Clave-segura-8")
+        self.client.login(username="jefe", password="Clave-segura-8")
+        r = _reserva(self.jugo, 2)
+        self.client.post(reverse("admin:carrito_reserva_changelist"),
+                         {"action": "marcar_retirada", "_selected_action": [r.pk]})
+        self.assertEqual(Venta.objects.get(reserva=r).vendedor, Vendedor.objects.get(usuario=admin_user))
+        self.assertEqual(Productos.objects.get().cantidad, 8)
+
+    def test_el_stock_disponible_no_cambia_al_retirar(self):
+        r = _reserva(self.jugo, 3)
+        self.assertEqual(Productos.objects.get().disponible, 7)  # 3 apartadas
+        self._retirar(r)
+        self.assertEqual(Productos.objects.get().disponible, 7)  # ahora vendidas
+
+
+@override_settings(DEFAULT_FROM_EMAIL="tienda@lostios.cl", STORE_EMAIL="reservas@lostios.cl")
+class TiendaDeRetiroTest(TestCase):
+    """MR-128: la reserva indica en qué tienda se retira."""
+
+    def setUp(self):
+        cat = Categoria.objects.create(nombre="Bebidas", descripcion="Jugos")
+        self.jugo = Productos.objects.create(nombre="Jugo", precio=990, cantidad=10, categoria=cat, umbral_minimo=1)
+        self.santiago, self.pmontt = list(Tienda.objects.order_by("orden", "nombre"))[:2]
+
+    def _enviar(self, **datos):
+        self.client.get(reverse("carrito:agregar_producto", args=[self.jugo.id]))
+        r = MagicMock(); r.json.return_value = {"success": True}
+        with patch("carrito.views.requests.post", return_value=r):
+            return self.client.post(reverse("carrito:enviar_correo"),
+                                    {"correo": "a@a.cl", "g-recaptcha-response": "t", **datos})
+
+    def test_la_reserva_guarda_la_tienda_y_la_informa(self):
+        respuesta = self._enviar(tienda=self.pmontt.id)
+        self.assertEqual(Reserva.objects.get().tienda, self.pmontt)
+        self.assertContains(respuesta, self.pmontt.nombre)
+        self.assertIn(self.pmontt.direccion, mail.outbox[0].body)
+        self.assertIn(self.pmontt.nombre, mail.outbox[1].subject)
+
+    def test_sin_tienda_o_tienda_inactiva_no_se_reserva(self):
+        respuesta = self._enviar()
+        self.assertRedirects(respuesta, reverse("carrito:index"))
+        Tienda.objects.filter(pk=self.pmontt.pk).update(activa=False)
+        self._enviar(tienda=self.pmontt.id)
+        self._enviar(tienda="abc")
+        self.assertFalse(Reserva.objects.exists())
+
+    def test_el_carrito_sugiere_la_tienda_de_la_ultima_reserva(self):
+        user = User.objects.create_user("cli", password="Clave-segura-9")
+        cliente = Cliente.objects.create(usuario=user)
+        Reserva.objects.create(cliente=cliente, correo="c@c.cl", tienda=self.pmontt)
+        self.client.login(username="cli", password="Clave-segura-9")
+        self.client.get(reverse("carrito:agregar_producto", args=[self.jugo.id]))
+        self.assertEqual(self.client.get(reverse("carrito:index")).context["tienda_sugerida"], self.pmontt.id)
+
+    def test_panel_y_reportes_filtran_por_tienda(self):
+        _reserva(self.jugo, 1, tienda=self.santiago)
+        _reserva(self.jugo, 1, tienda=self.pmontt)
+        _reserva(self.jugo, 1, tienda=self.pmontt)
+        _personal()
+        self.client.login(username="vendedor", password="Clave-segura-7")
+        panel = self.client.get(reverse("carrito:panel_reservas"), {"tienda": self.pmontt.id})
+        self.assertEqual(len(panel.context["reservas"]), 2)
+        self.assertEqual(panel.context["conteo"]["pendiente"], 2)
+        reporte = self.client.get(reverse("carrito:reportes"), {"tienda": self.santiago.id})
+        self.assertEqual(reporte.context["total"], 1)
+        csv_txt = self.client.get(reverse("carrito:reportes"), {"formato": "csv"}).content.decode("utf-8")
+        self.assertIn("Tienda", csv_txt.splitlines()[0])
+        self.assertIn(self.pmontt.nombre, csv_txt)
+
+
+@override_settings(DEFAULT_FROM_EMAIL="tienda@lostios.cl", STORE_EMAIL="reservas@lostios.cl",
+                   RECORDATORIO_HORAS_ANTES=4)
+class AvisosAlClienteTest(TestCase):
+    """MR-129: el cliente se entera por correo de lo que pasa con su reserva."""
+
+    def setUp(self):
+        cat = Categoria.objects.create(nombre="Bebidas", descripcion="Jugos")
+        self.jugo = Productos.objects.create(nombre="Jugo", precio=990, cantidad=10, categoria=cat, umbral_minimo=1)
+        self.vendedor = _personal()
+
+    def _cambiar(self, reserva, estado, origen="personal", nota=""):
+        with self.captureOnCommitCallbacks(execute=True):
+            reserva.cambiar_estado(estado, usuario=self.vendedor, origen=origen, nota=nota)
+
+    def test_cancelacion_de_la_tienda_avisa_con_la_nota(self):
+        r = _reserva(self.jugo)
+        self._cambiar(r, "cancelada", nota="Producto dañado en bodega")
+        (correo,) = mail.outbox
+        self.assertEqual(correo.to, ["cli@correo.cl"])
+        self.assertIn("cancelada", correo.subject)
+        self.assertIn("Producto dañado en bodega", correo.body)
+
+    def test_retiro_envia_agradecimiento_con_resumen(self):
+        r = _reserva(self.jugo, 2)
+        self._cambiar(r, "retirada")
+        self.assertIn("Gracias", mail.outbox[-1].subject)
+        self.assertIn("2 x Jugo", mail.outbox[-1].body)
+
+    def test_si_cancela_el_propio_cliente_no_se_le_escribe(self):
+        r = _reserva(self.jugo)
+        self._cambiar(r, "cancelada", origen="cliente")
+        self.assertEqual(mail.outbox, [])
+
+    def test_vencimiento_automatico_avisa_al_cliente(self):
+        _reserva(self.jugo, horas=30)
+        Reserva.vencer_pendientes()
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("venció", mail.outbox[0].subject)
+
+    def test_recordatorio_una_sola_vez_y_solo_si_vence_pronto(self):
+        pronto = _reserva(self.jugo, horas=21)        # vence en ~3 h
+        _reserva(self.jugo, horas=2, correo="otro@c.cl")  # vence en ~22 h
+        self.assertEqual(Reserva.enviar_recordatorios(), 1)
+        self.assertEqual(Reserva.enviar_recordatorios(), 0)
+        self.assertEqual(mail.outbox[0].to, ["cli@correo.cl"])
+        self.assertIn(pronto.codigo, mail.outbox[0].body)
+        self.assertIn(pronto.tienda.nombre, mail.outbox[0].body)
+
+    def test_comando_vence_y_recuerda(self):
+        _reserva(self.jugo, horas=30)
+        _reserva(self.jugo, horas=21, correo="otro@c.cl")
+        salida = StringIO()
+        call_command("vencer_reservas", stdout=salida)
+        self.assertIn("1 reserva(s) marcada(s) como vencida(s). 1 recordatorio(s) enviado(s).", salida.getvalue())
+
+    def test_si_falla_el_correo_el_cambio_se_mantiene(self):
+        r = _reserva(self.jugo)
+        with patch("carrito.notificaciones.EmailMessage.send", side_effect=OSError("sin red")):
+            self._cambiar(r, "cancelada")
+        r.refresh_from_db()
+        self.assertEqual(r.estado, "cancelada")

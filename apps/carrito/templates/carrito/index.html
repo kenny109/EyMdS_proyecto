@@ -32,6 +32,17 @@
                     {% csrf_token %}
                     <label for="correo" class="form-label fw-semibold">Tu correo electrónico</label>
                     <input type="email" id="correo" name="correo" class="form-control form-control-lg mb-3" placeholder="nombre@correo.com" value="{{ user.email|default:'' }}" required>
+                    {% if tiendas %}
+                    <!-- Tienda de retiro (MR-128) -->
+                    <label for="tienda" class="form-label fw-semibold">¿Dónde retiras?</label>
+                    <select id="tienda" name="tienda" class="form-select form-select-lg mb-1" required>
+                        <option value="" {% if not tienda_sugerida %}selected{% endif %} disabled>Elige una tienda</option>
+                        {% for t in tiendas %}
+                        <option value="{{ t.id }}" {% if t.id == tienda_sugerida %}selected{% endif %}>{{ t.nombre }} · {{ t.ciudad }}</option>
+                        {% endfor %}
+                    </select>
+                    <p class="small text-muted mb-3"><a href="{% url 'Home:tiendas' %}" target="_blank" rel="noopener" class="text-dark">Ver direcciones y horarios <i class="bi bi-box-arrow-up-right"></i></a></p>
+                    {% endif %}
                     {% if not user.is_authenticated %}
                     <p class="small text-muted mb-3"><i class="bi bi-person-plus"></i> <a href="{% url 'usuarios:registro' %}?next={% url 'carrito:index' %}" class="text-dark fw-semibold">Crea una cuenta</a> o <a href="{% url 'Home:login' %}?next={% url 'carrito:index' %}" class="text-dark fw-semibold">inicia sesión</a> para ver el historial de tus reservas.</p>
                     {% endif %}

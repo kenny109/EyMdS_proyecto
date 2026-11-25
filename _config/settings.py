@@ -153,6 +153,13 @@ LOGIN_URL = reverse_lazy("Home:login")
 LOGIN_REDIRECT_URL = reverse_lazy("Home:home")
 # Los enlaces para restablecer contraseña caducan a las 2 horas (MR-119)
 PASSWORD_RESET_TIMEOUT = 60 * 60 * 2
+# Protección contra intentos de contraseña (MR-130): tras LOGIN_MAX_INTENTOS fallos seguidos
+# del mismo usuario desde la misma IP, el inicio de sesión se bloquea LOGIN_BLOQUEO_MINUTOS.
+LOGIN_MAX_INTENTOS = int(os.getenv("LOGIN_MAX_INTENTOS", 5))
+LOGIN_BLOQUEO_MINUTOS = int(os.getenv("LOGIN_BLOQUEO_MINUTOS", 15))
+
+# Recordatorio por correo antes de que venza una reserva (MR-129)
+RECORDATORIO_HORAS_ANTES = int(os.getenv("RECORDATORIO_HORAS_ANTES", 4))
 
 # Los mensajes de Django usan las clases de alerta de Bootstrap
 MESSAGE_TAGS = {

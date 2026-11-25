@@ -69,13 +69,15 @@ class StockVentasTest(TestCase):
         vp = VentaProducto(venta=self.venta, producto=self.p, cantidad=7)
         vp.full_clean()
         vp.full_clean()
-        vp.save()
+        with self.captureOnCommitCallbacks(execute=True):  # el aviso sale al confirmar la transacción
+            vp.save()
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(self.venta.precio_total, 7000)
 
     def test_falla_del_correo_no_impide_la_venta(self):
         from unittest.mock import patch
         import smtplib
-        with patch("venta.models.enviar_notificacion_stock_bajo", side_effect=smtplib.SMTPException("caído")):
+        with patch("venta.models.enviar_notificacion_stock_bajo", side_effect=smtplib.SMTPException("caído")), \
+                self.captureOnCommitCallbacks(execute=True):
             VentaProducto.objects.create(venta=self.venta, producto=self.p, cantidad=8)
         self.assertEqual(self.stock(), 2)

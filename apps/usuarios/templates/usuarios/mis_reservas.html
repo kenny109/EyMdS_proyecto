@@ -14,12 +14,13 @@
         {% if reservas %}
         <div class="table-responsive">
             <table class="lt-table">
-                <thead><tr><th>Código</th><th>Fecha</th><th>Productos</th><th class="text-end">Total</th><th>Estado</th><th></th></tr></thead>
+                <thead><tr><th>Código</th><th>Fecha</th><th>Tienda</th><th>Productos</th><th class="text-end">Total</th><th>Estado</th><th></th></tr></thead>
                 <tbody>
                 {% for r in reservas %}
                 <tr>
                     <td><a href="{% url 'usuarios:mi_reserva' r.codigo %}" class="fw-bold text-dark" style="font-family: Consolas, monospace;">{{ r.codigo }}</a></td>
                     <td>{{ r.creada|date:"d/m/Y H:i" }}</td>
+                    <td>{{ r.tienda.nombre|default:"—" }}</td>
                     <td>{{ r.cantidad_items }}</td>
                     <td class="text-end fw-semibold">${{ r.total|pesos }}</td>
                     <td>{% include 'carrito/_estado.html' with r=r %}</td>

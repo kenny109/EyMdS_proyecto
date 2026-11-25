@@ -19,7 +19,8 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from carrito.cart import Carrito
-from carrito.models import DetalleReserva, HistorialReserva, Reserva, unidades_apartadas
+from carrito.models import DetalleReserva, HistorialReserva, Reserva, StockInsuficiente, unidades_apartadas
+from home.models import Tienda
 from productos.models import Productos
 
 logger = logging.getLogger(__name__)
@@ -38,9 +39,22 @@ def _volver(request, por_defecto="productos:index"):
     return redirect(por_defecto)
 
 
+def _tienda_sugerida(request):
+    """MR-128: preselecciona la tienda de la última reserva del cliente."""
+    cliente = getattr(request.user, "cliente", None) if request.user.is_authenticated else None
+    if cliente:
+        ultima = cliente.reservas.exclude(tienda=None).values_list("tienda_id", flat=True).first()
+        if ultima:
+            return ultima
+    return None
+
+
 def carrito(request):
     """Página del carrito con el formulario de reserva."""
-    return render(request, "carrito/index.html")
+    return render(request, "carrito/index.html", {
+        "tiendas": Tienda.objects.filter(activa=True),
+        "tienda_sugerida": _tienda_sugerida(request),
+    })
 
 
 def agregar_producto(request, producto_id):
@@ -108,6 +122,15 @@ def enviar_correo(request):
         messages.error(request, "Ingresa un correo electrónico válido.")
         return redirect("carrito:index")
 
+    # 1b. Tienda de retiro (MR-128): obligatoria si hay tiendas activas
+    tienda = None
+    if Tienda.objects.filter(activa=True).exists():
+        tienda = Tienda.objects.filter(activa=True, pk=request.POST.get("tienda") or None).first() \
+            if (request.POST.get("tienda") or "").isdigit() else None
+        if tienda is None:
+            messages.error(request, "Elige la tienda donde retirarás tu reserva.")
+            return redirect("carrito:index")
+
     # 2. reCAPTCHA: ahora se comprueba la respuesta de Google (antes se ignoraba)
     if not verificar_recaptcha(request.POST.get("g-recaptcha-response"), request.META.get("REMOTE_ADDR")):
         messages.error(request, "No pudimos verificar que no eres un robot. Inténtalo de nuevo.")
@@ -148,7 +171,7 @@ def enviar_correo(request):
                 messages.info(request, "Actualizamos tu carrito con los precios vigentes. Revísalo y vuelve a enviar.")
             return redirect("carrito:index")
 
-        reserva = Reserva.objects.create(cliente=cliente, correo=correo)
+        reserva = Reserva.objects.create(cliente=cliente, correo=correo, tienda=tienda)
         total = 0
         for key, item in carrito_sesion.items():
             producto = en_bd[int(key)]
@@ -195,9 +218,13 @@ def _enviar_correos_reserva(reserva):
     """Envía el detalle al cliente y el aviso a la tienda. El remitente es siempre la tienda (MR-112)."""
     detalle = _detalle_texto(reserva)
     vence = timezone.localtime(reserva.vence).strftime("%d/%m/%Y %H:%M")
+    t = reserva.tienda
+    tienda = (f"\nRetiro en: {t.nombre} — {t.direccion}, {t.ciudad}\n"
+              f"Horario: lunes a viernes {t.horario_semana} · sábados {t.horario_sabado} · domingos {t.horario_domingo}\n"
+              f"Cómo llegar: {t.como_llegar_url}\n") if t else ""
     mensaje_cliente = (
         f"Tu código de reserva es: {reserva.codigo}\n\n"
-        f"Tus productos escogidos son: \n\n{detalle} \n Total de tu reserva: ${reserva.total} \n"
+        f"Tus productos escogidos son: \n\n{detalle} \n Total de tu reserva: ${reserva.total} \n{tienda}"
         f" ¡Tienes hasta el {vence} para acercarte al local, mostrar tu código y pagar para obtener tus productos!"
     )
     mensaje_tienda = (
@@ -205,7 +232,8 @@ def _enviar_correos_reserva(reserva):
         f"El cliente de correo: {reserva.correo}"
         + (f" (cliente registrado: {reserva.cliente})" if reserva.cliente else "")
         + f", solicitó la reserva de los siguientes productos: \n\n{detalle} \n Total de la reserva: ${reserva.total} \n"
-        f" Vence el {vence}. Gestiónala en el panel de reservas."
+        + (f" Tienda de retiro: {t.nombre} ({t.ciudad})\n" if t else "")
+        + f" Vence el {vence}. Gestiónala en el panel de reservas."
     )
     EmailMessage(
         f"Reserva {reserva.codigo} - Minimarket Los Tios",
@@ -214,7 +242,7 @@ def _enviar_correos_reserva(reserva):
         [reserva.correo],
     ).send(fail_silently=False)
     EmailMessage(
-        f"¡Nueva reserva {reserva.codigo}!",
+        f"¡Nueva reserva {reserva.codigo}!" + (f" · {t.nombre}" if t else ""),
         mensaje_tienda,
         settings.DEFAULT_FROM_EMAIL,
         [settings.STORE_EMAIL],
@@ -229,27 +257,42 @@ def _enviar_correos_reserva(reserva):
 @permission_required("carrito.view_reserva", raise_exception=True)
 def panel_reservas(request):
     Reserva.vencer_pendientes()  # MR-121
-    reservas = Reserva.objects.select_related("cliente__usuario").prefetch_related("detalles")
+    Reserva.enviar_recordatorios()  # MR-129
+    reservas = Reserva.objects.select_related("cliente__usuario", "tienda").prefetch_related("detalles")
     estado = request.GET.get("estado", "")
     if estado in Reserva.Estado.values:
         reservas = reservas.filter(estado=estado)
+    tienda_activa = _tienda_filtro(request)  # MR-128
+    base = Reserva.objects.all()
+    if tienda_activa:
+        reservas = reservas.filter(tienda=tienda_activa)
+        base = base.filter(tienda=tienda_activa)
     consulta = request.GET.get("q", "").strip()
     if consulta:
         reservas = reservas.filter(Q(codigo__icontains=consulta) | Q(correo__icontains=consulta))
-    conteo = {e: Reserva.objects.filter(estado=e).count() for e in Reserva.Estado.values}
+    conteo = {e: base.filter(estado=e).count() for e in Reserva.Estado.values}
     return render(request, "carrito/panel_reservas.html", {
         "reservas": reservas[:200],
+        "tiendas": Tienda.objects.all(),
+        "tienda_activa": tienda_activa,
         "estados": Reserva.Estado.choices,
         "estado_activo": estado,
         "consulta": consulta,
         "conteo": conteo,
-        "por_vencer": sum(1 for r in Reserva.objects.filter(estado=Reserva.Estado.PENDIENTE) if r.esta_vencida),
+        "por_vencer": sum(1 for r in base.filter(estado=Reserva.Estado.PENDIENTE) if r.esta_vencida),
     })
+
+
+def _tienda_filtro(request):
+    """MR-128: lee ?tienda=<id> para filtrar panel y reportes."""
+    valor = request.GET.get("tienda", "")
+    return Tienda.objects.filter(pk=valor).first() if valor.isdigit() else None
 
 
 @permission_required("carrito.view_reserva", raise_exception=True)
 def detalle_reserva(request, codigo):
-    reserva = get_object_or_404(Reserva.objects.prefetch_related("detalles", "historial__usuario"), codigo=codigo)
+    reserva = get_object_or_404(
+        Reserva.objects.select_related("tienda").prefetch_related("detalles", "historial__usuario"), codigo=codigo)
     return render(request, "carrito/detalle_reserva.html", {"reserva": reserva, "estados": Reserva.Estado.choices})
 
 
@@ -268,8 +311,15 @@ def cambiar_estado_reserva(request, codigo):
         messages.error(request, f"La reserva {reserva.codigo} no puede pasar de «{reserva.get_estado_display()}» a ese estado.")
     else:
         nota = (request.POST.get("nota") or "").strip()[:200]
-        reserva.cambiar_estado(nuevo, usuario=request.user, origen=HistorialReserva.Origen.PERSONAL, nota=nota)  # MR-124
-        messages.success(request, f"Reserva {reserva.codigo}: {reserva.get_estado_display()}.")
+        try:
+            reserva.cambiar_estado(nuevo, usuario=request.user, origen=HistorialReserva.Origen.PERSONAL, nota=nota)  # MR-124
+        except StockInsuficiente as error:  # MR-127: no se entrega lo que no hay
+            messages.error(request, f"Reserva {reserva.codigo}: {error} Ajusta el stock o cancela la reserva.")
+        else:
+            texto = f"Reserva {reserva.codigo}: {reserva.get_estado_display()}."
+            if nuevo == Reserva.Estado.RETIRADA:
+                texto += f" Se registró la venta #{reserva.venta.id} y se descontó el stock."
+            messages.success(request, texto)
     return _volver(request, "carrito:panel_reservas")
 
 
@@ -301,6 +351,9 @@ def reportes(request):
     Reserva.vencer_pendientes()
     desde, hasta, inicio, fin = _rango_fechas(request)
     reservas = Reserva.objects.filter(creada__gte=inicio, creada__lt=fin)
+    tienda_activa = _tienda_filtro(request)  # MR-128
+    if tienda_activa:
+        reservas = reservas.filter(tienda=tienda_activa)
 
     if request.GET.get("formato") == "csv":
         return _reservas_csv(reservas, desde, hasta)
@@ -342,6 +395,9 @@ def reportes(request):
         "tasa_retiro": tasa_retiro,
         "dias": dias, "maximo": maximo,
         "top": top,
+        "tiendas": Tienda.objects.all(),
+        "tienda_activa": tienda_activa,
+        "por_tienda": list(reservas.values("tienda__nombre").annotate(n=Count("id"), monto=Sum("total")).order_by("-n")),
         "rangos": [(texto, timezone.localdate() - timedelta(days=n), timezone.localdate())
                    for texto, n in (("7 días", 6), ("30 días", 29), ("90 días", 89))],
     })
@@ -353,14 +409,16 @@ def _reservas_csv(reservas, desde, hasta):
     respuesta["Content-Disposition"] = f'attachment; filename="reservas_{desde:%Y%m%d}_{hasta:%Y%m%d}.csv"'
     respuesta.write("\ufeff")
     w = csv.writer(respuesta, delimiter=";")
-    w.writerow(["Código", "Creada", "Vence", "Estado", "Correo", "Cliente", "Productos", "Unidades", "Total", "Gestionada por"])
-    for r in reservas.select_related("cliente__usuario", "gestionada_por").prefetch_related("detalles").order_by("creada"):
+    w.writerow(["Código", "Creada", "Vence", "Estado", "Tienda", "Correo", "Cliente", "Productos", "Unidades", "Total",
+                "Gestionada por"])
+    for r in reservas.select_related("cliente__usuario", "gestionada_por", "tienda").prefetch_related("detalles").order_by("creada"):
         detalles = list(r.detalles.all())
         w.writerow([
             r.codigo,
             timezone.localtime(r.creada).strftime("%d/%m/%Y %H:%M"),
             timezone.localtime(r.vence).strftime("%d/%m/%Y %H:%M"),
             r.get_estado_display(),
+            r.tienda.nombre if r.tienda else "",
             r.correo,
             str(r.cliente) if r.cliente else "",
             ", ".join(f"{d.cantidad} x {d.nombre}" for d in detalles),

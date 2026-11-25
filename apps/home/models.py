@@ -35,3 +35,18 @@ class Tienda(models.Model):
     def como_llegar_url(self):
         """Enlace a Google Maps con la ruta hasta la tienda."""
         return f"https://www.google.com/maps/dir/?api=1&destination={self.latitud},{self.longitud}"
+
+
+class IntentoFallido(models.Model):
+    """MR-130: intento de inicio de sesión con contraseña incorrecta."""
+    usuario = models.CharField("usuario intentado", max_length=150, db_index=True)
+    ip = models.GenericIPAddressField("IP", null=True, blank=True)
+    fecha = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        verbose_name = "intento fallido de inicio de sesión"
+        verbose_name_plural = "intentos fallidos de inicio de sesión"
+        ordering = ("-fecha",)
+
+    def __str__(self):
+        return f"{self.usuario} desde {self.ip or '?'} · {self.fecha:%d/%m/%Y %H:%M}"

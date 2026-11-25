@@ -177,3 +177,60 @@ class RecuperarPasswordTest(TestCase):
         self.assertRedirects(ok, reverse("Home:password_change_done"))
         self.user.refresh_from_db()
         self.assertTrue(self.user.check_password("Otra-clave-2026"))
+
+
+# --------------------------------------------------------------------------- #
+#  MR-130: bloqueo tras varios intentos fallidos de contraseña
+# --------------------------------------------------------------------------- #
+from datetime import timedelta
+
+from django.utils import timezone
+
+from home.models import IntentoFallido
+
+
+@override_settings(LOGIN_MAX_INTENTOS=5, LOGIN_BLOQUEO_MINUTOS=15)
+class BloqueoLoginTest(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("ana", password="Clave-correcta-1")
+
+    def _login(self, clave, ip="10.0.0.1", url=None):
+        return self.client.post(url or reverse("Home:login"), {"username": "ana", "password": clave},
+                                REMOTE_ADDR=ip)
+
+    def _fallar(self, veces, ip="10.0.0.1"):
+        for _ in range(veces):
+            self._login("mala", ip)
+
+    def test_tras_cinco_fallos_ni_la_clave_correcta_entra(self):
+        self._fallar(5)
+        respuesta = self._login("Clave-correcta-1")
+        self.assertContains(respuesta, "Demasiados intentos fallidos")
+        self.assertNotIn("_auth_user_id", self.client.session)
+        self.assertEqual(IntentoFallido.objects.filter(usuario="ana").count(), 5)
+
+    def test_cuatro_fallos_aun_permite_entrar_y_limpia_el_contador(self):
+        self._fallar(4)
+        self._login("Clave-correcta-1")
+        self.assertIn("_auth_user_id", self.client.session)
+        self.assertFalse(IntentoFallido.objects.exists())
+
+    def test_otra_ip_no_queda_bloqueada(self):
+        self._fallar(5, ip="10.0.0.1")
+        self._login("Clave-correcta-1", ip="10.0.0.2")
+        self.assertIn("_auth_user_id", self.client.session)
+
+    def test_el_bloqueo_termina_pasado_el_tiempo(self):
+        self._fallar(5)
+        IntentoFallido.objects.update(fecha=timezone.now() - timedelta(minutes=16))
+        self._login("Clave-correcta-1")
+        self.assertIn("_auth_user_id", self.client.session)
+
+    def test_el_login_del_admin_tambien_se_bloquea(self):
+        User.objects.create_superuser("jefe", "j@j.cl", "Clave-admin-1")
+        url = reverse("admin:login")
+        for _ in range(5):
+            self.client.post(url, {"username": "jefe", "password": "mala"}, REMOTE_ADDR="10.0.0.9")
+        respuesta = self.client.post(url, {"username": "jefe", "password": "Clave-admin-1"}, REMOTE_ADDR="10.0.0.9")
+        self.assertContains(respuesta, "Demasiados intentos fallidos")
+        self.assertNotIn("_auth_user_id", self.client.session)

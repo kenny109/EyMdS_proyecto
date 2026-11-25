@@ -21,9 +21,11 @@
                 <ul class="lt-info-list mb-3">
                     <li><i class="bi bi-envelope"></i> {{ reserva.correo }}</li>
                     <li><i class="bi bi-person"></i> {% if reserva.cliente %}{{ reserva.cliente }}{% if reserva.cliente.telefono %} · {{ reserva.cliente.telefono }}{% endif %}{% else %}Reserva sin cuenta{% endif %}</li>
+                    <li><i class="bi bi-shop"></i> {% if reserva.tienda %}Retiro en <strong>{{ reserva.tienda.nombre }}</strong>{% else %}Sin tienda asignada{% endif %}</li>
                     <li><i class="bi bi-calendar"></i> Creada {{ reserva.creada|date:"d/m/Y H:i" }}</li>
                     <li><i class="bi bi-alarm"></i> Vence {{ reserva.vence|date:"d/m/Y H:i" }}</li>
                     {% if reserva.gestionada_por %}<li><i class="bi bi-person-badge"></i> Gestionada por {{ reserva.gestionada_por.username }} · {{ reserva.actualizada|date:"d/m/Y H:i" }}</li>{% endif %}
+                    {% if reserva.venta %}<li><i class="bi bi-receipt"></i> Venta #{{ reserva.venta.id }} registrada{% if user.is_staff %} · <a href="{% url 'admin:venta_venta_change' reserva.venta.id %}" class="text-dark">ver en el admin</a>{% endif %}</li>{% endif %}
                 </ul>
                 {% if perms.carrito.gestionar_reservas %}
                 {% if reserva.estado == 'pendiente' or reserva.estado == 'vencida' %}
@@ -31,7 +33,7 @@
                     {% csrf_token %}
                     <label for="nota" class="form-label small text-muted mb-0">Nota para el historial (opcional)</label>
                     <input type="text" name="nota" id="nota" maxlength="200" class="form-control form-control-sm" placeholder="Ej.: pagó en efectivo, llamó para avisar...">
-                    <button name="estado" value="retirada" class="btn btn-success"><i class="bi bi-check2"></i> Marcar como retirada</button>
+                    <button name="estado" value="retirada" class="btn btn-success"><i class="bi bi-check2"></i> Marcar como retirada y registrar venta</button>
                     {% if reserva.estado == 'pendiente' %}<button name="estado" value="vencida" class="btn btn-outline-danger">Marcar como vencida</button>{% endif %}
                     <button name="estado" value="cancelada" class="btn btn-outline-secondary">Cancelar reserva</button>
                 </form>

@@ -1,11 +1,16 @@
 import secrets
 from datetime import timedelta
 
-from django.db import models
+from django.conf import settings
+from django.db import models, transaction
 from django.db.models import Sum
 from django.utils import timezone
 
 PLAZO_RETIRO = timedelta(hours=24)
+
+
+class StockInsuficiente(Exception):
+    """MR-127: no hay stock físico suficiente para entregar la reserva."""
 
 
 def generar_codigo():
@@ -37,6 +42,13 @@ class Reserva(models.Model):
         "auth.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="reservas_gestionadas",
         verbose_name="gestionada por",
     )
+    # MR-128: tienda donde el cliente retirará y pagará
+    tienda = models.ForeignKey(
+        "home.Tienda", on_delete=models.SET_NULL, null=True, blank=True, related_name="reservas",
+        verbose_name="tienda de retiro",
+    )
+    # MR-129: cuándo se envió el recordatorio de vencimiento (para no repetirlo)
+    recordatorio_enviado = models.DateTimeField("recordatorio enviado", null=True, blank=True, editable=False)
 
     class Meta:
         verbose_name = "reserva"
@@ -73,20 +85,81 @@ class Reserva(models.Model):
                              nota="Plazo de 24 horas cumplido sin retiro.")
             for i in ids
         ])
+        # MR-129: avisa a cada cliente que su reserva venció
+        from carrito.notificaciones import avisar_cambio_estado
+        for reserva in cls.objects.filter(id__in=ids).select_related("tienda"):
+            avisar_cambio_estado(reserva, cls.Estado.VENCIDA, HistorialReserva.Origen.SISTEMA)
         return cambiadas
 
+    @classmethod
+    def enviar_recordatorios(cls):
+        """MR-129: avisa por correo a los clientes cuya reserva pendiente vence dentro de
+        RECORDATORIO_HORAS_ANTES horas. Cada reserva recibe el recordatorio una sola vez."""
+        from carrito.notificaciones import avisar_recordatorio
+        ahora = timezone.now()
+        limite = ahora + timedelta(hours=settings.RECORDATORIO_HORAS_ANTES)
+        enviados = 0
+        for reserva in cls.objects.filter(estado=cls.Estado.PENDIENTE, recordatorio_enviado__isnull=True,
+                                          vence__gt=ahora, vence__lte=limite).select_related("tienda"):
+            # Se marca antes de enviar para que dos procesos no manden el mismo aviso
+            if cls.objects.filter(pk=reserva.pk, recordatorio_enviado__isnull=True).update(recordatorio_enviado=ahora):
+                if avisar_recordatorio(reserva):
+                    enviados += 1
+                else:
+                    cls.objects.filter(pk=reserva.pk).update(recordatorio_enviado=None)  # se reintenta luego
+        return enviados
+
     def cambiar_estado(self, nuevo, *, usuario=None, origen, nota=""):
-        """MR-124: cambia el estado y registra quién lo hizo, cuándo y desde dónde."""
-        anterior = self.estado
-        self.estado = nuevo
-        campos = ["estado", "actualizada"]
-        if origen == HistorialReserva.Origen.PERSONAL:
-            self.gestionada_por = usuario
-            campos.append("gestionada_por")
-        self.save(update_fields=campos)
-        return HistorialReserva.objects.create(
-            reserva=self, estado_anterior=anterior, estado_nuevo=nuevo, usuario=usuario, origen=origen, nota=nota
-        )
+        """MR-124: cambia el estado y registra quién lo hizo, cuándo y desde dónde.
+
+        MR-127: al pasar a «retirada» registra la venta y descuenta el stock (o lanza
+        StockInsuficiente sin cambiar nada). MR-129: después de guardar avisa al cliente por correo.
+        """
+        with transaction.atomic():
+            anterior = self.estado
+            if nuevo == self.Estado.RETIRADA:
+                self._registrar_venta(usuario)
+            self.estado = nuevo
+            campos = ["estado", "actualizada"]
+            if origen == HistorialReserva.Origen.PERSONAL:
+                self.gestionada_por = usuario
+                campos.append("gestionada_por")
+            self.save(update_fields=campos)
+            historial = HistorialReserva.objects.create(
+                reserva=self, estado_anterior=anterior, estado_nuevo=nuevo, usuario=usuario, origen=origen, nota=nota
+            )
+            # El correo sale cuando la transacción ya terminó, para no bloquear la base de datos
+            from carrito.notificaciones import avisar_cambio_estado
+            transaction.on_commit(lambda: avisar_cambio_estado(self, nuevo, origen, nota))
+        return historial
+
+    def _registrar_venta(self, usuario):
+        """MR-127: crea la venta de la reserva retirada. Cada línea descuenta su stock
+        (VentaProducto.save) y la venta guarda el total acordado con el cliente."""
+        from productos.models import Productos
+        from venta.models import Vendedor, Venta, VentaProducto
+
+        if usuario is None:
+            raise ValueError("Para registrar la venta se necesita el usuario que entrega la reserva.")
+        if Venta.objects.filter(reserva=self).exists():
+            return Venta.objects.get(reserva=self)  # ya registrada: no se descuenta dos veces
+
+        detalles = [d for d in self.detalles.all() if d.producto_id]
+        stock = {p.id: p for p in Productos.objects.select_for_update().filter(id__in=[d.producto_id for d in detalles])}
+        faltantes = [
+            f"«{d.nombre}» (se necesitan {d.cantidad}, hay {stock[d.producto_id].cantidad})"
+            for d in detalles if stock[d.producto_id].cantidad < d.cantidad
+        ]
+        if faltantes:
+            raise StockInsuficiente("No hay stock suficiente para entregar: " + "; ".join(faltantes) + ".")
+
+        vendedor, _ = Vendedor.objects.get_or_create(usuario=usuario, defaults={"celular": ""})
+        venta = Venta.objects.create(vendedor=vendedor, reserva=self)
+        for d in detalles:
+            VentaProducto(venta=venta, producto=stock[d.producto_id], cantidad=d.cantidad).save()
+        # Se cobra el precio reservado (el que vio el cliente), no el del día del retiro
+        Venta.objects.filter(pk=venta.pk).update(precio_total=sum(d.subtotal for d in detalles))
+        return venta
 
     @property
     def puede_cancelar_cliente(self):
