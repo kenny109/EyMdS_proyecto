@@ -1,6 +1,9 @@
 from django import forms
 from django.contrib.auth.forms import UserCreationForm
 from django.contrib.auth.models import User
+from django.urls import reverse_lazy
+from django.utils import timezone
+from django.utils.safestring import mark_safe
 
 from .models import Cliente, Usuario
 
@@ -23,6 +26,11 @@ class RegistroClienteForm(UserCreationForm):
     last_name = forms.CharField(label="Apellido", max_length=150)
     email = forms.EmailField(label="Correo electrónico")
     telefono = forms.CharField(label="Teléfono (opcional)", max_length=20, required=False)
+    # MR-132: consentimiento explícito para el tratamiento de los datos personales
+    acepta_privacidad = forms.BooleanField(
+        required=True,
+        error_messages={"required": "Debes aceptar la política de privacidad para crear la cuenta."},
+    )
 
     class Meta:
         model = User
@@ -39,6 +47,11 @@ class RegistroClienteForm(UserCreationForm):
         _bootstrap(self)
         for nombre, texto in placeholders.items():
             self.fields[nombre].widget.attrs["placeholder"] = texto
+        self.fields["acepta_privacidad"].widget.attrs["class"] = "form-check-input"
+        self.fields["acepta_privacidad"].label = mark_safe(
+            f'He leído y acepto la <a href="{reverse_lazy("Home:privacidad")}" target="_blank" rel="noopener" '
+            'class="fw-semibold text-dark">política de privacidad</a>'
+        )
 
     def clean_email(self):
         email = self.cleaned_data["email"].strip().lower()
@@ -52,7 +65,8 @@ class RegistroClienteForm(UserCreationForm):
         user.is_staff = False  # un cliente nunca accede a la gestión
         if commit:
             user.save()
-            Cliente.objects.create(usuario=user, telefono=self.cleaned_data.get("telefono", ""))
+            Cliente.objects.create(usuario=user, telefono=self.cleaned_data.get("telefono", ""),
+                                   acepto_privacidad=timezone.now())
         return user
 
 
@@ -86,3 +100,18 @@ class PerfilClienteForm(forms.ModelForm):
             cliente.telefono = self.cleaned_data.get("telefono", "")
             cliente.save()
         return user
+
+
+class EliminarCuentaForm(forms.Form):
+    """MR-132: confirmar con la contraseña antes de borrar la cuenta."""
+    password = forms.CharField(label="Tu contraseña", widget=forms.PasswordInput(attrs={
+        "class": "form-control", "autocomplete": "current-password", "placeholder": "Confirma con tu contraseña"}))
+
+    def __init__(self, user, *args, **kwargs):
+        self.user = user
+        super().__init__(*args, **kwargs)
+
+    def clean_password(self):
+        if not self.user.check_password(self.cleaned_data["password"]):
+            raise forms.ValidationError("La contraseña no es correcta.")
+        return self.cleaned_data["password"]

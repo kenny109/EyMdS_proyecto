@@ -16,6 +16,7 @@ urlpatterns = [
     path("about/", TemplateView.as_view(template_name="home/about.html"), name="about"),
     path("register/", views.register, name="register"),
     path("tiendas/", views.tiendas, name="tiendas"),
+    path("privacidad/", TemplateView.as_view(template_name="home/privacidad.html"), name="privacidad"),  # MR-132
     # Recuperar contraseña por correo (MR-119). El enlace caduca (PASSWORD_RESET_TIMEOUT) y
     # la pantalla responde igual exista o no el correo, para no revelar qué cuentas existen.
     path("password/olvide/", auth_views.PasswordResetView.as_view(

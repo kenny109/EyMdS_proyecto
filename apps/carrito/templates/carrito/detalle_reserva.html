@@ -27,6 +27,7 @@
                     {% if reserva.gestionada_por %}<li><i class="bi bi-person-badge"></i> Gestionada por {{ reserva.gestionada_por.username }} · {{ reserva.actualizada|date:"d/m/Y H:i" }}</li>{% endif %}
                     {% if reserva.venta %}<li><i class="bi bi-receipt"></i> Venta #{{ reserva.venta.id }} registrada{% if user.is_staff %} · <a href="{% url 'admin:venta_venta_change' reserva.venta.id %}" class="text-dark">ver en el admin</a>{% endif %}</li>{% endif %}
                 </ul>
+                <a href="{{ url_comprobante }}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-dark w-100 mb-3"><i class="bi bi-printer"></i> Imprimir comprobante</a>
                 {% if perms.carrito.gestionar_reservas %}
                 {% if reserva.estado == 'pendiente' or reserva.estado == 'vencida' %}
                 <form method="post" action="{% url 'carrito:cambiar_estado_reserva' reserva.codigo %}?next={{ request.get_full_path|urlencode }}" class="d-grid gap-2">

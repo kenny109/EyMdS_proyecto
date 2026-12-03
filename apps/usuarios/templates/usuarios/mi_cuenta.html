@@ -54,6 +54,32 @@
                 {% endfor %}
             </div>
         </div>
+        <!-- Privacidad de mis datos (MR-132) -->
+        <div class="col-12">
+            <div class="lt-panel">
+                <h2 class="h5 fw-bold mb-1"><i class="bi bi-shield-lock"></i> Privacidad de mis datos</h2>
+                <p class="text-muted small mb-3">
+                    {% if cliente.acepto_privacidad %}Aceptaste la <a href="{% url 'Home:privacidad' %}" class="text-dark">política de privacidad</a> el {{ cliente.acepto_privacidad|date:"d/m/Y" }}.
+                    {% else %}Revisa nuestra <a href="{% url 'Home:privacidad' %}" class="text-dark">política de privacidad</a>.{% endif %}
+                </p>
+                <div class="row g-4">
+                    <div class="col-md-5">
+                        <p class="fw-semibold mb-1">Descargar mis datos</p>
+                        <p class="small text-muted">Un archivo con tu perfil, tus reservas, tus favoritos y tus reseñas.</p>
+                        <a href="{% url 'usuarios:descargar_mis_datos' %}" class="btn btn-outline-dark"><i class="bi bi-download"></i> Descargar (JSON)</a>
+                    </div>
+                    <div class="col-md-7">
+                        <p class="fw-semibold mb-1 text-danger">Eliminar mi cuenta</p>
+                        <p class="small text-muted">Se borran tu cuenta, tus datos personales, favoritos y reseñas. Tus reservas pendientes se cancelan; las ya cerradas se conservan para la contabilidad de la tienda, sin tu nombre ni tu correo. No se puede deshacer.</p>
+                        <form method="post" action="{% url 'usuarios:eliminar_mi_cuenta' %}" class="d-flex flex-wrap gap-2" onsubmit="return confirm('¿Seguro que quieres eliminar tu cuenta? No se puede deshacer.');">
+                            {% csrf_token %}
+                            <div class="flex-grow-1">{{ form_eliminar.password }}</div>
+                            <button type="submit" class="btn btn-outline-danger"><i class="bi bi-trash"></i> Eliminar mi cuenta</button>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </div>
     </div>
 </div>
 {% endblock BODY %}

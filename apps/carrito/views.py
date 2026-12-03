@@ -11,7 +11,8 @@ from django.core.mail import EmailMessage
 from django.core.validators import validate_email
 from django.db import transaction
 from django.db.models import Count, Q, Sum
-from django.http import HttpResponse
+from django.core import signing
+from django.http import Http404, HttpResponse
 from django.contrib.auth.decorators import permission_required
 from django.utils import timezone
 from django.shortcuts import get_object_or_404, redirect, render
@@ -19,8 +20,10 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from carrito.cart import Carrito
+from carrito.comprobante import codigo_desde, generar_pdf, url_comprobante, url_qr
 from carrito.models import DetalleReserva, HistorialReserva, Reserva, StockInsuficiente, unidades_apartadas
 from home.models import Tienda
+from productos.models import Resena
 from productos.models import Productos
 
 logger = logging.getLogger(__name__)
@@ -190,7 +193,7 @@ def enviar_correo(request):
 
     # 5. Enviar los correos. Si fallan, la reserva se elimina y el carrito se conserva.
     try:
-        _enviar_correos_reserva(reserva)
+        _enviar_correos_reserva(reserva, request)
     except (smtplib.SMTPException, OSError) as error:
         logger.exception("Error al enviar el correo de reserva")
         reserva.delete()
@@ -204,7 +207,8 @@ def enviar_correo(request):
         return redirect("carrito:index")
 
     Carrito(request).limpiar()
-    return render(request, "carrito/confirmacion.html", {"reserva": reserva, "correo": correo, "total": reserva.total})
+    return render(request, "carrito/confirmacion.html", {"reserva": reserva, "correo": correo, "total": reserva.total,
+                                                         "url_comprobante": url_comprobante(reserva)})
 
 
 def _detalle_texto(reserva):
@@ -214,7 +218,7 @@ def _detalle_texto(reserva):
     return lineas
 
 
-def _enviar_correos_reserva(reserva):
+def _enviar_correos_reserva(reserva, request):
     """Envía el detalle al cliente y el aviso a la tienda. El remitente es siempre la tienda (MR-112)."""
     detalle = _detalle_texto(reserva)
     vence = timezone.localtime(reserva.vence).strftime("%d/%m/%Y %H:%M")
@@ -225,7 +229,8 @@ def _enviar_correos_reserva(reserva):
     mensaje_cliente = (
         f"Tu código de reserva es: {reserva.codigo}\n\n"
         f"Tus productos escogidos son: \n\n{detalle} \n Total de tu reserva: ${reserva.total} \n{tienda}"
-        f" ¡Tienes hasta el {vence} para acercarte al local, mostrar tu código y pagar para obtener tus productos!"
+        f" ¡Tienes hasta el {vence} para acercarte al local, mostrar tu código y pagar para obtener tus productos!\n\n"
+        f"Adjuntamos tu comprobante en PDF. También puedes descargarlo aquí: {url_comprobante(reserva, request)}"
     )
     mensaje_tienda = (
         f"Reserva {reserva.codigo}\n"
@@ -235,12 +240,15 @@ def _enviar_correos_reserva(reserva):
         + (f" Tienda de retiro: {t.nombre} ({t.ciudad})\n" if t else "")
         + f" Vence el {vence}. Gestiónala en el panel de reservas."
     )
-    EmailMessage(
+    correo_cliente = EmailMessage(
         f"Reserva {reserva.codigo} - Minimarket Los Tios",
         mensaje_cliente,
         settings.DEFAULT_FROM_EMAIL,
         [reserva.correo],
-    ).send(fail_silently=False)
+    )
+    # MR-134: comprobante con QR adjunto
+    correo_cliente.attach(f"Reserva_{reserva.codigo}.pdf", generar_pdf(reserva, url_qr(reserva, request)), "application/pdf")
+    correo_cliente.send(fail_silently=False)
     EmailMessage(
         f"¡Nueva reserva {reserva.codigo}!" + (f" · {t.nombre}" if t else ""),
         mensaje_tienda,
@@ -280,6 +288,7 @@ def panel_reservas(request):
         "consulta": consulta,
         "conteo": conteo,
         "por_vencer": sum(1 for r in base.filter(estado=Reserva.Estado.PENDIENTE) if r.esta_vencida),
+        "resenas_pendientes": Resena.objects.filter(estado=Resena.Estado.PENDIENTE).count(),  # MR-133
     })
 
 
@@ -293,7 +302,8 @@ def _tienda_filtro(request):
 def detalle_reserva(request, codigo):
     reserva = get_object_or_404(
         Reserva.objects.select_related("tienda").prefetch_related("detalles", "historial__usuario"), codigo=codigo)
-    return render(request, "carrito/detalle_reserva.html", {"reserva": reserva, "estados": Reserva.Estado.choices})
+    return render(request, "carrito/detalle_reserva.html", {"reserva": reserva, "estados": Reserva.Estado.choices,
+                                                            "url_comprobante": url_comprobante(reserva)})
 
 
 TRANSICIONES = {
@@ -426,4 +436,22 @@ def _reservas_csv(reservas, desde, hasta):
             r.total,
             r.gestionada_por.username if r.gestionada_por else "",
         ])
+    return respuesta
+
+
+
+# --------------------------------------------------------------------------- #
+#  Comprobante PDF con QR (MR-134)
+# --------------------------------------------------------------------------- #
+def comprobante(request, token):
+    """Descarga el comprobante. El token firmado evita que se adivinen comprobantes ajenos."""
+    try:
+        codigo = codigo_desde(token)
+    except signing.BadSignature:
+        raise Http404("Comprobante no válido")
+    reserva = get_object_or_404(Reserva.objects.select_related("tienda", "cliente__usuario").prefetch_related("detalles"),
+                                codigo=codigo)
+    respuesta = HttpResponse(generar_pdf(reserva, url_qr(reserva, request)), content_type="application/pdf")
+    modo = "attachment" if request.GET.get("descargar") else "inline"
+    respuesta["Content-Disposition"] = f'{modo}; filename="Reserva_{reserva.codigo}.pdf"'
     return respuesta

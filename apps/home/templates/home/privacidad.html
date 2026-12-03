@@ -1,0 +1,31 @@
+{% extends 'home/base.html' %}
+
+{% block HEAD_TITLE %}Política de privacidad · Almacén Los Tíos{% endblock HEAD_TITLE %}
+
+{% block TITULO %}
+<h1>Política de privacidad</h1>
+<p>Qué datos guardamos, para qué y cómo puedes controlarlos</p>
+{% endblock TITULO %}
+
+{% block BODY %}
+{# MR-132: texto base para el proyecto; la tienda debe revisarlo antes de publicarlo #}
+<div class="container py-5">
+    <div class="lt-panel mx-auto lt-legal" style="max-width: 820px;">
+        <h2 class="h5 fw-bold">1. Qué datos guardamos</h2>
+        <ul>
+            <li><strong>Cuenta de cliente:</strong> usuario, nombre, apellido, correo electrónico, teléfono (opcional) y la fecha en que aceptaste esta política. La contraseña se guarda cifrada; nadie de la tienda puede verla.</li>
+            <li><strong>Reservas:</strong> correo de contacto, productos, montos, tienda de retiro y los cambios de estado.</li>
+            <li><strong>Preferencias y opiniones:</strong> productos favoritos y las reseñas que escribas (en la tienda se publica solo tu nombre y la inicial del apellido).</li>
+            <li><strong>Seguridad:</strong> la dirección IP y la hora de los intentos fallidos de inicio de sesión, para bloquear ataques.</li>
+        </ul>
+        <h2 class="h5 fw-bold mt-4">2. Para qué los usamos</h2>
+        <p>Solo para gestionar tus reservas, avisarte por correo de su estado, mostrarte tu historial y proteger tu cuenta. No vendemos ni compartimos tus datos con terceros para publicidad.</p>
+        <h2 class="h5 fw-bold mt-4">3. Cuánto tiempo los guardamos</h2>
+        <p>Mientras tengas tu cuenta. Los intentos fallidos de inicio de sesión dejan de considerarse a los pocos minutos. Si eliminas tu cuenta, las reservas ya cerradas se conservan para la contabilidad de la tienda, pero sin tu nombre ni tu correo.</p>
+        <h2 class="h5 fw-bold mt-4">4. Tus derechos</h2>
+        <p>Puedes consultar y corregir tus datos en <a href="{% url 'usuarios:mi_cuenta' %}" class="text-dark fw-semibold">Mi cuenta</a>, descargar una copia de todos ellos y eliminar tu cuenta cuando quieras, desde la sección «Privacidad de mis datos». Para cualquier otra solicitud escríbenos a <a href="mailto:minimarket.lostios@gmail.com" class="text-dark">minimarket.lostios@gmail.com</a>.</p>
+        <h2 class="h5 fw-bold mt-4">5. Normativa</h2>
+        <p class="mb-0">El tratamiento de los datos se rige por la legislación chilena sobre protección de datos personales (Ley N° 19.628 y sus modificaciones).</p>
+    </div>
+</div>
+{% endblock BODY %}

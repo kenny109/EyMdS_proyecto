@@ -36,7 +36,6 @@ ALLOWED_HOSTS = [
     if h.strip()
 ]
 
-
 # Application definition
 
 INSTALLED_APPS = [
@@ -188,6 +187,10 @@ RECAPTCHA_PUBLIC_KEY = os.getenv("RECAPTCHA_PUBLIC_KEY") or "6LeIxAcTAAAAAJcZVRq
 RECAPTCHA_PRIVATE_KEY = os.getenv("RECAPTCHA_PRIVATE_KEY") or "6LeIxAcTAAAAAGG-vFI1TnRWxMZNFuojJ4WifJWe"
 # Silenciar advertencia de claves reCAPTCHA de prueba (solo desarrollo local)
 SILENCED_SYSTEM_CHECKS = ['django_recaptcha.recaptcha_test_key_error']
+
+# Respaldos de la base de datos (MR-131)
+RESPALDO_DIR = Path(os.getenv("RESPALDO_DIR", BASE_DIR / "respaldos"))
+RESPALDO_CONSERVAR = int(os.getenv("RESPALDO_CONSERVAR", 14))
 
 JAZZMIN_SETTINGS = {
     "site_title": "Almacén Los Tíos",

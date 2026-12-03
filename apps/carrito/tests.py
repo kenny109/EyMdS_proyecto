@@ -706,3 +706,58 @@ class AvisosAlClienteTest(TestCase):
             self._cambiar(r, "cancelada")
         r.refresh_from_db()
         self.assertEqual(r.estado, "cancelada")
+
+
+# --------------------------------------------------------------------------- #
+#  MR-134: comprobante PDF con QR
+# --------------------------------------------------------------------------- #
+from carrito.comprobante import codigo_desde, token_de, url_qr
+
+
+@override_settings(DEFAULT_FROM_EMAIL="tienda@lostios.cl", STORE_EMAIL="reservas@lostios.cl")
+class ComprobanteTest(TestCase):
+    def setUp(self):
+        cat = Categoria.objects.create(nombre="Bebidas", descripcion="Jugos")
+        self.jugo = Productos.objects.create(nombre="Jugo", precio=990, cantidad=10, categoria=cat, umbral_minimo=1)
+
+    def test_descarga_pdf_con_enlace_firmado(self):
+        r = _reserva(self.jugo, 2)
+        respuesta = self.client.get(reverse("carrito:comprobante", args=[token_de(r)]))
+        self.assertEqual(respuesta["Content-Type"], "application/pdf")
+        self.assertTrue(respuesta.content.startswith(b"%PDF"))
+        self.assertIn(f"Reserva_{r.codigo}.pdf", respuesta["Content-Disposition"])
+
+    def test_no_se_puede_adivinar_el_comprobante_de_otro(self):
+        r = _reserva(self.jugo)
+        token = token_de(r)
+        falso = token[:-3] + ("xyz" if not token.endswith("xyz") else "abc")  # firma alterada
+        self.assertEqual(self.client.get(reverse("carrito:comprobante", args=[falso])).status_code, 404)
+        self.assertEqual(self.client.get(reverse("carrito:comprobante", args=[r.codigo])).status_code, 404)
+        self.assertEqual(codigo_desde(token_de(r)), r.codigo)
+
+    def test_el_qr_lleva_a_la_reserva_en_el_panel(self):
+        r = _reserva(self.jugo)
+        from django.test import RequestFactory
+        self.assertEqual(url_qr(r, RequestFactory().get("/")), f"http://testserver/carrito/reservas/{r.codigo}/")
+
+    def test_va_adjunto_al_correo_y_enlazado_en_la_confirmacion(self):
+        self.client.get(reverse("carrito:agregar_producto", args=[self.jugo.id]))
+        ok = MagicMock(); ok.json.return_value = {"success": True}
+        with patch("carrito.views.requests.post", return_value=ok):
+            respuesta = self.client.post(reverse("carrito:enviar_correo"),
+                                         {"correo": "a@a.cl", "g-recaptcha-response": "t", "tienda": _tienda_id()})
+        r = Reserva.objects.get()
+        self.assertContains(respuesta, "Descargar comprobante (PDF)")
+        correo = mail.outbox[0]
+        (nombre, contenido, tipo), = correo.attachments
+        self.assertEqual((nombre, tipo), (f"Reserva_{r.codigo}.pdf", "application/pdf"))
+        self.assertTrue(contenido.startswith(b"%PDF"))
+        self.assertIn("/carrito/comprobante/", correo.body)
+
+    def test_el_cliente_lo_ve_en_su_reserva(self):
+        user = User.objects.create_user("cli", password="Clave-segura-9")
+        cliente = Cliente.objects.create(usuario=user)
+        r = _reserva(self.jugo)
+        Reserva.objects.filter(pk=r.pk).update(cliente=cliente)
+        self.client.login(username="cli", password="Clave-segura-9")
+        self.assertContains(self.client.get(reverse("usuarios:mi_reserva", args=[r.codigo])), token_de(r))

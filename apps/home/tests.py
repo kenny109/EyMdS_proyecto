@@ -234,3 +234,68 @@ class BloqueoLoginTest(TestCase):
         respuesta = self.client.post(url, {"username": "jefe", "password": "Clave-admin-1"}, REMOTE_ADDR="10.0.0.9")
         self.assertContains(respuesta, "Demasiados intentos fallidos")
         self.assertNotIn("_auth_user_id", self.client.session)
+
+
+# --------------------------------------------------------------------------- #
+#  MR-131: respaldos de la base de datos
+# --------------------------------------------------------------------------- #
+import tempfile
+from io import StringIO
+from pathlib import Path
+
+from django.conf import settings
+from django.core.management import CommandError, call_command
+
+from home.sqlite_util import conectar
+
+
+class RespaldoBDTest(TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.dir = Path(self.tmp.name)
+        self.base = self.dir / "fuente.sqlite3"
+        with conectar(self.base) as c:
+            c.execute("create table t (x)")
+            c.execute("insert into t values (42)")
+        self.addCleanup(self.tmp.cleanup)
+
+    def _respaldar(self, *args):
+        salida = StringIO()
+        with self.settings(RESPALDO_DIR=self.dir / "respaldos",
+                           DATABASES={**settings.DATABASES, "default": {**settings.DATABASES["default"], "NAME": self.base}}):
+            call_command("respaldar_bd", *args, stdout=salida)
+        return salida.getvalue()
+
+    def test_crea_copia_verificada_con_los_datos(self):
+        salida = self._respaldar()
+        (copia,) = (self.dir / "respaldos").glob("db_*.sqlite3")
+        self.assertIn("integridad verificada", salida)
+        with conectar(copia) as c:
+            self.assertEqual(c.execute("select x from t").fetchone()[0], 42)
+
+    def test_conserva_solo_las_ultimas(self):
+        destino = self.dir / "respaldos"
+        destino.mkdir()
+        for i in range(5):
+            (destino / f"db_2026010{i}_000000.sqlite3").write_bytes(b"")
+        self._respaldar("--conservar", "3")
+        nombres = sorted(p.name for p in destino.glob("db_*.sqlite3"))
+        self.assertEqual(len(nombres), 3)
+        self.assertNotIn("db_20260100_000000.sqlite3", nombres)
+
+    def test_restaurar_exige_confirmacion_y_guarda_la_base_actual(self):
+        respaldo = self.dir / "respaldo.sqlite3"
+        with conectar(respaldo) as c:
+            c.execute("create table t (x)")
+            c.execute("insert into t values (7)")
+        destino = self.dir / "respaldos"
+        with self.settings(RESPALDO_DIR=destino,
+                           DATABASES={**settings.DATABASES, "default": {**settings.DATABASES["default"], "NAME": self.base}}):
+            with self.assertRaisesMessage(CommandError, "--confirmar"):
+                call_command("restaurar_bd", str(respaldo))
+            call_command("restaurar_bd", str(respaldo), "--confirmar", stdout=StringIO())
+        with conectar(self.base) as c:
+            self.assertEqual(c.execute("select x from t").fetchone()[0], 7)
+        (anterior,) = destino.glob("antes_de_restaurar_*.sqlite3")
+        with conectar(anterior) as c:
+            self.assertEqual(c.execute("select x from t").fetchone()[0], 42)

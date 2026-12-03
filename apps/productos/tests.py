@@ -141,3 +141,84 @@ class CatalogoOrdenStockTest(TestCase):
     def test_chips_de_categoria_conservan_orden_y_filtro(self):
         respuesta = self.client.get(reverse("productos:index"), {"orden": "precio_asc", "stock": "1"})
         self.assertContains(respuesta, "orden=precio_asc&amp;stock=1")
+
+
+# --------------------------------------------------------------------------- #
+#  MR-133: reseñas de productos
+# --------------------------------------------------------------------------- #
+from carrito.models import DetalleReserva, Reserva
+from productos.models import Resena
+from usuarios.models import Cliente
+
+
+class ResenasTest(TestCase):
+    def setUp(self):
+        cat = Categoria.objects.create(nombre="Lácteos", descripcion="Leche")
+        self.leche = Productos.objects.create(nombre="Leche", precio=1100, cantidad=9, categoria=cat, umbral_minimo=1)
+        self.queso = Productos.objects.create(nombre="Queso", precio=3500, cantidad=9, categoria=cat, umbral_minimo=1)
+        self.ana = User.objects.create_user("ana", password="Clave-segura-1", first_name="Ana", last_name="Rojas")
+        cliente = Cliente.objects.create(usuario=self.ana)
+        r = Reserva.objects.create(cliente=cliente, correo="ana@c.cl")
+        DetalleReserva.objects.create(reserva=r, producto=self.leche, nombre="Leche", precio=1100, cantidad=1)
+        Reserva.objects.filter(pk=r.pk).update(estado="retirada")
+        self.url = reverse("productos:producto_publico", args=[self.leche.id])
+
+    def _opinar(self, calificacion=5, comentario="Muy buena"):
+        return self.client.post(self.url, {"calificacion": calificacion, "comentario": comentario})
+
+    def test_quien_retiro_puede_opinar_y_queda_pendiente(self):
+        self.client.login(username="ana", password="Clave-segura-1")
+        self.assertIsNotNone(self.client.get(self.url).context["form_resena"])
+        self._opinar(4, "Fresca")
+        r = Resena.objects.get()
+        self.assertEqual((r.calificacion, r.estado, r.usuario), (4, "pendiente", self.ana))
+        self.assertEqual(list(self.client.get(self.url).context["resenas"]), [])  # aún no publicada
+
+    def test_sin_compra_retirada_no_se_puede_opinar(self):
+        User.objects.create_user("beto", password="Clave-segura-2")
+        self.client.login(username="beto", password="Clave-segura-2")
+        self.assertIsNone(self.client.get(self.url).context["form_resena"])
+        self._opinar()
+        self.client.login(username="ana", password="Clave-segura-1")
+        self.client.post(reverse("productos:producto_publico", args=[self.queso.id]), {"calificacion": 5})
+        self.assertFalse(Resena.objects.exists())
+
+    def test_calificacion_fuera_de_rango_no_se_acepta(self):
+        self.client.login(username="ana", password="Clave-segura-1")
+        self._opinar(9)
+        self.assertFalse(Resena.objects.exists())
+
+    def test_al_editar_vuelve_a_revision_y_no_se_duplica(self):
+        Resena.objects.create(producto=self.leche, usuario=self.ana, calificacion=3, estado="aprobada")
+        self.client.login(username="ana", password="Clave-segura-1")
+        self._opinar(5, "Mejor de lo que pensé")
+        r = Resena.objects.get()
+        self.assertEqual((r.calificacion, r.estado), (5, "pendiente"))
+
+    def test_solo_las_aprobadas_se_publican_y_cuentan(self):
+        otro = User.objects.create_user("cami", password="x", first_name="Camila", last_name="Díaz")
+        Resena.objects.create(producto=self.leche, usuario=self.ana, calificacion=4, comentario="Rica", estado="aprobada")
+        Resena.objects.create(producto=self.leche, usuario=otro, calificacion=2, comentario="Spam", estado="rechazada")
+        respuesta = self.client.get(self.url)
+        self.assertContains(respuesta, "Rica")
+        self.assertContains(respuesta, "Ana R.")        # nombre público sin apellido completo
+        self.assertNotContains(respuesta, "Spam")
+        p = respuesta.context["producto"]
+        self.assertEqual((p.resenas_total, p.resenas_promedio), (1, 4.0))
+        catalogo = self.client.get(reverse("productos:index"))
+        self.assertContains(catalogo, "Calificación 4,0 de 5")
+
+    def test_orden_mejor_valorados(self):
+        Resena.objects.create(producto=self.queso, usuario=self.ana, calificacion=5, estado="aprobada")
+        Resena.objects.create(producto=self.leche, usuario=self.ana, calificacion=3, estado="aprobada")
+        Productos.objects.create(nombre="Agua", precio=500, cantidad=3, categoria=self.leche.categoria, umbral_minimo=1)
+        nombres = [p.nombre for p in self.client.get(reverse("productos:index"), {"orden": "valorados"}).context["productos"]]
+        self.assertEqual(nombres, ["Queso", "Leche", "Agua"])
+
+    def test_moderacion_desde_el_admin(self):
+        r = Resena.objects.create(producto=self.leche, usuario=self.ana, calificacion=5)
+        jefe = User.objects.create_superuser("jefe", "j@j.cl", "Clave-segura-3")
+        self.client.login(username="jefe", password="Clave-segura-3")
+        self.client.post(reverse("admin:productos_resena_changelist"), {"action": "aprobar", "_selected_action": [r.pk]})
+        r.refresh_from_db()
+        self.assertEqual((r.estado, r.revisada_por), ("aprobada", jefe))

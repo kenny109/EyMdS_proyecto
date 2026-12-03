@@ -24,6 +24,10 @@
             {% if reserva %}Muestra tu código en la tienda antes del {{ reserva.vence|date:"d/m/Y H:i" }} para pagar y retirar.{% else %}Tienes 24 horas para pagar y retirar tus productos.{% endif %}
         </p>
         <div class="d-grid gap-2">
+            {% if url_comprobante %}
+            <!-- Comprobante con QR (MR-134) -->
+            <a href="{{ url_comprobante }}" target="_blank" rel="noopener" class="btn btn-lt-dark btn-lg"><i class="bi bi-file-earmark-pdf"></i> Descargar comprobante (PDF)</a>
+            {% endif %}
             {% if reserva and reserva.cliente %}
             <a href="{% url 'usuarios:mi_reserva' reserva.codigo %}" class="btn btn-lt btn-lg">Ver mi reserva</a>
             {% endif %}

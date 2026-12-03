@@ -19,6 +19,12 @@
     <div class="lt-product-body">
         <span class="lt-product-cat">{{ producto.categoria }}</span>
         <a href="{% url 'productos:producto_publico' producto.id %}" class="lt-product-name">{{ producto.nombre }}</a>
+        {% if producto.resenas_total %}
+        <!-- Calificación promedio (MR-133) -->
+        <div class="lt-rating small" aria-label="Calificación {{ producto.resenas_promedio|floatformat:1 }} de 5, {{ producto.resenas_total }} reseña{{ producto.resenas_total|pluralize }}">
+            <i class="bi bi-star-fill"></i> {{ producto.resenas_promedio|floatformat:1 }} <span class="text-muted">({{ producto.resenas_total }})</span>
+        </div>
+        {% endif %}
         <div class="lt-product-foot">
             <span class="lt-price">${{ producto.precio|pesos }}</span>
             {% if producto.disponible < 1 %}

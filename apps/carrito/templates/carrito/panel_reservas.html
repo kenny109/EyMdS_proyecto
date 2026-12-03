@@ -16,6 +16,10 @@
         <div class="col-6 col-lg"><a href="?estado={{ valor }}{% if tienda_activa %}&tienda={{ tienda_activa.id }}{% endif %}" class="lt-stat {% if estado_activo == valor %}active{% endif %}"><strong>{% for k, v in conteo.items %}{% if k == valor %}{{ v }}{% endif %}{% endfor %}</strong><span>{{ nombre }}</span></a></div>
         {% endfor %}
     </div>
+    {% if resenas_pendientes and perms.productos.change_resena %}
+    <div class="alert alert-info d-flex justify-content-between align-items-center flex-wrap gap-2"><span><i class="bi bi-chat-square-text"></i> Hay {{ resenas_pendientes }} reseña{{ resenas_pendientes|pluralize }} de clientes por revisar.</span>
+        <a href="{% url 'admin:productos_resena_changelist' %}?estado__exact=pendiente" class="btn btn-sm btn-outline-dark">Revisar</a></div>
+    {% endif %}
     {% if por_vencer %}
     <div class="alert alert-warning"><i class="bi bi-alarm"></i> Hay {{ por_vencer }} reserva{{ por_vencer|pluralize }} pendiente{{ por_vencer|pluralize }} con el plazo de 24 h cumplido.</div>
     {% endif %}

@@ -166,3 +166,15 @@ Esta versión introduce un sitio web funcional con visualización de productos y
 - **MR-129 (Perfectiva) – Avisos por correo al cliente:** el cliente recibe un correo cuando la tienda marca su reserva como retirada o la cancela (con la nota, si la hay) y cuando vence. Además recibe un recordatorio `RECORDATORIO_HORAS_ANTES` horas antes de que venza (por defecto 4). El comando `python manage.py vencer_reservas` vence y envía los recordatorios; conviene programarlo cada hora.
 - **MR-130 (Preventiva) – Protección contra intentos de contraseña:** tras 5 contraseñas incorrectas seguidas del mismo usuario desde la misma IP, el inicio de sesión (del sitio y de `/admin/`) se bloquea 15 minutos. Los intentos quedan en el admin ("Intentos fallidos de inicio de sesión"), desde donde se puede desbloquear. Configurable con `LOGIN_MAX_INTENTOS` y `LOGIN_BLOQUEO_MINUTOS`.
 - Tras actualizar: `python manage.py migrate`. Pruebas: `python manage.py test carrito productos home usuarios venta` (116 pruebas).
+
+---
+
+### Release Notes - Versión 2.5.0
+
+#### Fecha: 3 de diciembre de 2026
+
+- **MR-131 (Preventiva) – Respaldo de la base de datos:** `python manage.py respaldar_bd` crea una copia verificada en `respaldos/` y conserva las últimas `RESPALDO_CONSERVAR` (14); `--media` también comprime las imágenes y `--listar` muestra las copias. `python manage.py restaurar_bd <archivo> --confirmar` restaura guardando antes la base actual.
+- **MR-132 (Adaptativa) – Privacidad de los datos del cliente:** página de política de privacidad, aceptación obligatoria al registrarse (se guarda la fecha), descarga de los datos personales en JSON y eliminación de la cuenta desde "Mi cuenta" (cancela las reservas pendientes y anonimiza las cerradas).
+- **MR-133 (Perfectiva) – Reseñas de productos:** los clientes que retiraron un producto pueden calificarlo (1 a 5) y comentarlo desde su ficha; la reseña se publica cuando la tienda la aprueba en el admin. La ficha muestra el promedio y la distribución, las tarjetas muestran la calificación y el catálogo se puede ordenar por "Mejor valorados". Nueva tabla `productos_resena`.
+- **MR-134 (Perfectiva) – Comprobante PDF con QR:** cada reserva tiene un comprobante en PDF (código, productos, total, tienda y plazo) con un QR que lleva al vendedor a la reserva en el panel. Se descarga desde la confirmación, "Mis reservas" y el panel, y va adjunto al correo del cliente. El enlace va firmado para que no se puedan adivinar comprobantes ajenos. Nueva dependencia: `reportlab`.
+- Tras actualizar: `pip install -r requirements.txt` y `python manage.py migrate`. Pruebas: `python manage.py test carrito productos home usuarios venta` (137 pruebas).

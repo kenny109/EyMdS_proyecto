@@ -18,4 +18,7 @@ urlpatterns = [
     # Favoritos (MR-123)
     path("favoritos/", views.mis_favoritos, name="mis_favoritos"),
     path("favoritos/<int:producto_id>/", views.alternar_favorito, name="alternar_favorito"),
+    # Privacidad (MR-132)
+    path("mi-cuenta/mis-datos/", views.descargar_mis_datos, name="descargar_mis_datos"),
+    path("mi-cuenta/eliminar/", views.eliminar_mi_cuenta, name="eliminar_mi_cuenta"),
 ]

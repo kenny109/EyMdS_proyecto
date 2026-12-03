@@ -21,6 +21,8 @@ class Cliente(models.Model):
     )
     telefono = models.CharField("teléfono", max_length=20, blank=True)
     fecha_registro = models.DateTimeField("fecha de registro", auto_now_add=True)
+    # MR-132: cuándo aceptó la política de privacidad (vacío en cuentas anteriores al cambio)
+    acepto_privacidad = models.DateTimeField("aceptó la política de privacidad", null=True, blank=True)
 
     class Meta:
         verbose_name = "cliente"

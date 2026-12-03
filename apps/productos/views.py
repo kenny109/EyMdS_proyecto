@@ -1,19 +1,21 @@
 from urllib.parse import urlencode
 
 from django.conf import settings
+from django.contrib import messages
 from django.core.mail import send_mail
 from django.core.paginator import Paginator
-from django.db.models import Q
+from django.db.models import F, Q
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse, reverse_lazy
+from django.utils import timezone
 from django.views.generic import CreateView, DeleteView, DetailView, ListView, UpdateView
 
 from home.permissions import StaffRequiredMixin
 
 from . import models
-from .forms import CategoriaForm, ProductosForm
-from .models import Categoria, Productos
+from .forms import CategoriaForm, ProductosForm, ResenaForm
+from .models import Categoria, Productos, Resena
 
 PRODUCTOS_POR_PAGINA = 12
 
@@ -23,6 +25,8 @@ ORDENES = {
     "precio_asc": ("Precio: menor a mayor", ("precio", "nombre")),
     "precio_desc": ("Precio: mayor a menor", ("-precio", "nombre")),
     "nuevos": ("Más nuevos", ("-fecha_ingreso", "-id")),
+    # MR-133: primero los de mejor promedio en reseñas; sin reseñas, al final
+    "valorados": ("Mejor valorados", (F("resenas_promedio").desc(nulls_last=True), F("resenas_total").desc(), "nombre")),
 }
 
 
@@ -34,7 +38,7 @@ def index(request: HttpRequest) -> HttpResponse:
     orden = request.GET.get("orden", "nombre")
     if orden not in ORDENES:
         orden = "nombre"
-    productos = Productos.objects.con_disponible().select_related("categoria").order_by(*ORDENES[orden][1])
+    productos = Productos.objects.con_disponible().con_resenas().select_related("categoria").order_by(*ORDENES[orden][1])
 
     solo_stock = request.GET.get("stock") == "1"
     if solo_stock:
@@ -81,18 +85,46 @@ def index(request: HttpRequest) -> HttpResponse:
 
 
 def producto_publico(request: HttpRequest, pk: int) -> HttpResponse:
-    """Ficha pública de un producto, con productos relacionados de su categoría."""
-    producto = get_object_or_404(Productos.objects.con_disponible().select_related("categoria"), pk=pk)
+    """Ficha pública de un producto, con productos relacionados de su categoría y sus reseñas (MR-133)."""
+    producto = get_object_or_404(Productos.objects.con_disponible().con_resenas().select_related("categoria"), pk=pk)
+
+    mi_resena = Resena.objects.filter(producto=producto, usuario=request.user).first() if request.user.is_authenticated else None
+    puede = Resena.puede_resenar(request.user, producto)
+    form = None
+    if puede:
+        if request.method == "POST":
+            form = ResenaForm(request.POST, instance=mi_resena)
+            if form.is_valid():
+                resena = form.save(commit=False)
+                resena.producto, resena.usuario = producto, request.user
+                resena.estado, resena.creada = Resena.Estado.PENDIENTE, timezone.now()  # editar la vuelve a revisión
+                resena.save()
+                messages.success(request, "¡Gracias por tu reseña! Se publicará cuando la tienda la revise.")
+                return redirect(f"{reverse('productos:producto_publico', args=[producto.pk])}#resenas")
+        else:
+            form = ResenaForm(instance=mi_resena)
+    resenas = producto.resenas.filter(estado=Resena.Estado.APROBADA).select_related("usuario")
     relacionados = (
-        Productos.objects.con_disponible().filter(categoria=producto.categoria)
+        Productos.objects.con_disponible().con_resenas().filter(categoria=producto.categoria)
         .exclude(pk=producto.pk)
         .order_by("-cantidad")[:4]
     )
     return render(
         request,
         "productos/producto_publico.html",
-        {"producto": producto, "relacionados": relacionados},
+        {"producto": producto, "relacionados": relacionados, "resenas": resenas, "form_resena": form,
+         "mi_resena": mi_resena, "puede_resenar": puede,
+         "distribucion": _distribucion(resenas)},
     )
+
+
+def _distribucion(resenas):
+    """Cantidad y porcentaje de reseñas por estrella (5 a 1) para las barras de la ficha."""
+    total = len(resenas)
+    conteo = {i: 0 for i in range(1, 6)}
+    for r in resenas:
+        conteo[r.calificacion] += 1
+    return [{"estrellas": i, "n": conteo[i], "pct": round(100 * conteo[i] / total) if total else 0} for i in range(5, 0, -1)]
 
 
 def buscar_productos(request: HttpRequest) -> HttpResponse:

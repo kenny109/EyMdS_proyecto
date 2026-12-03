@@ -1,6 +1,10 @@
 from django.conf import settings
 from django.contrib import messages
-from django.contrib.auth import login
+import json
+
+from django.contrib.auth import login, logout
+from django.db import transaction
+from django.utils import timezone
 from django.contrib.auth.decorators import login_required
 from django.core.mail import send_mail
 from django.http import HttpRequest, HttpResponse
@@ -8,11 +12,12 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
+from carrito.comprobante import url_comprobante
 from carrito.models import HistorialReserva, Reserva
 from productos.models import Productos
 from home.permissions import staff_required
 
-from .forms import PerfilClienteForm, RegistroClienteForm, UsuarioForm
+from .forms import EliminarCuentaForm, PerfilClienteForm, RegistroClienteForm, UsuarioForm
 from .models import Cliente, Favorito, Usuario
 
 
@@ -98,6 +103,7 @@ def mi_cuenta(request: HttpRequest) -> HttpResponse:
     return render(request, "usuarios/mi_cuenta.html", {
         "form": form, "cliente": cliente, "ultimas": ultimas,
         "total_favoritos": request.user.favoritos.count(),
+        "form_eliminar": EliminarCuentaForm(request.user),
     })
 
 
@@ -116,7 +122,7 @@ def mi_reserva(request: HttpRequest, codigo: str) -> HttpResponse:
     reserva = get_object_or_404(
         Reserva.objects.select_related("tienda").prefetch_related("detalles", "historial"), codigo=codigo, cliente__usuario=request.user
     )
-    return render(request, "usuarios/mi_reserva.html", {"reserva": reserva})
+    return render(request, "usuarios/mi_reserva.html", {"reserva": reserva, "url_comprobante": url_comprobante(reserva)})
 
 
 @require_POST
@@ -148,7 +154,7 @@ def cancelar_mi_reserva(request: HttpRequest, codigo: str) -> HttpResponse:
 @login_required
 def mis_favoritos(request: HttpRequest) -> HttpResponse:
     ids = request.user.favoritos.values_list("producto_id", flat=True)
-    productos = Productos.objects.con_disponible().select_related("categoria").filter(id__in=ids).order_by("nombre")
+    productos = Productos.objects.con_disponible().con_resenas().select_related("categoria").filter(id__in=ids).order_by("nombre")
     return render(request, "usuarios/mis_favoritos.html", {"productos": productos})
 
 
@@ -169,3 +175,74 @@ def alternar_favorito(request: HttpRequest, producto_id: int) -> HttpResponse:
     ):
         return redirect(siguiente)
     return redirect("usuarios:mis_favoritos")
+
+
+# --------------------------------------------------------------------------- #
+#  Privacidad de los datos del cliente (MR-132)
+# --------------------------------------------------------------------------- #
+def _fecha(valor):
+    return timezone.localtime(valor).strftime("%Y-%m-%d %H:%M") if valor else None
+
+
+@login_required
+def descargar_mis_datos(request: HttpRequest) -> HttpResponse:
+    """Entrega en un archivo JSON todos los datos personales que la tienda guarda del usuario."""
+    user = request.user
+    cliente = getattr(user, "cliente", None)
+    reservas = cliente.reservas.select_related("tienda").prefetch_related("detalles", "historial") if cliente else []
+    datos = {
+        "generado": _fecha(timezone.now()),
+        "cuenta": {
+            "usuario": user.username, "nombre": user.first_name, "apellido": user.last_name, "correo": user.email,
+            "telefono": cliente.telefono if cliente else "", "registrado": _fecha(user.date_joined),
+            "ultimo_acceso": _fecha(user.last_login),
+            "acepto_privacidad": _fecha(cliente.acepto_privacidad) if cliente else None,
+        },
+        "reservas": [{
+            "codigo": r.codigo, "estado": r.get_estado_display(), "creada": _fecha(r.creada), "total": r.total,
+            "correo": r.correo, "tienda": r.tienda.nombre if r.tienda else None,
+            "productos": [{"nombre": d.nombre, "cantidad": d.cantidad, "precio": d.precio} for d in r.detalles.all()],
+            "historial": [{"fecha": _fecha(h.fecha), "cambio": h.descripcion, "nota": h.nota} for h in r.historial.all()],
+        } for r in reservas],
+        "favoritos": [f.producto.nombre for f in user.favoritos.select_related("producto")],
+        "resenas": [{"producto": r.producto.nombre, "calificacion": r.calificacion, "comentario": r.comentario,
+                     "estado": r.get_estado_display(), "fecha": _fecha(r.creada)}
+                    for r in user.resenas.select_related("producto")],  # MR-133
+    }
+    respuesta = HttpResponse(json.dumps(datos, ensure_ascii=False, indent=2), content_type="application/json; charset=utf-8")
+    respuesta["Content-Disposition"] = f'attachment; filename="mis_datos_{user.username}.json"'
+    return respuesta
+
+
+@require_POST
+@login_required
+def eliminar_mi_cuenta(request: HttpRequest) -> HttpResponse:
+    """Borra la cuenta del cliente. Sus reservas pendientes se cancelan y las demás se conservan
+    para la contabilidad de la tienda, pero sin datos que lo identifiquen."""
+    user = request.user
+    if user.is_staff or user.is_superuser:
+        messages.error(request, "Las cuentas del personal se eliminan desde el panel de administración.")
+        return redirect("usuarios:mi_cuenta")
+    form = EliminarCuentaForm(user, request.POST)
+    if not form.is_valid():
+        messages.error(request, "No eliminamos tu cuenta: " + " ".join(form.errors.get("password", [])))
+        return redirect("usuarios:mi_cuenta")
+
+    cliente = getattr(user, "cliente", None)
+    with transaction.atomic():
+        if cliente:
+            for reserva in cliente.reservas.filter(estado=Reserva.Estado.PENDIENTE):
+                reserva.cambiar_estado(Reserva.Estado.CANCELADA, usuario=user, origen=HistorialReserva.Origen.CLIENTE,
+                                       nota="Cancelada al eliminar la cuenta del cliente.")
+            # Anonimizar: la tienda conserva qué se vendió, pero no a quién
+            cliente.reservas.update(correo="cuenta-eliminada@anonimo.invalid", cliente=None)
+        from home.models import IntentoFallido
+        IntentoFallido.objects.filter(usuario__iexact=user.username).delete()
+        HistorialReserva.objects.filter(usuario=user).update(usuario=None)
+        usuario = user.username
+        logout(request)
+        user.delete()  # borra también su ficha de cliente, sus favoritos y sus reseñas
+    messages.success(request, "Tu cuenta y tus datos personales se eliminaron. Gracias por haber comprado con nosotros.")
+    import logging
+    logging.getLogger("usuarios").info("Cuenta de cliente eliminada a pedido del titular: %s", usuario)
+    return redirect("Home:home")

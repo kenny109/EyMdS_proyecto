@@ -249,3 +249,13 @@ h1, h2, h3, h4, .lt-display { font-family: 'Poppins', 'Roboto', sans-serif; lett
 .lt-pb-retirada { background: #16a34a; }
 .lt-pb-cancelada { background: #6b7280; }
 .lt-pb-vencida { background: #dc2626; }
+
+
+/* ---------- MR-133 · Reseñas ---------- */
+.lt-rating { color: var(--lt-ink); }
+.lt-rating .bi-star-fill, .lt-stars .bi, .lt-star { color: #f59e0b; }
+.lt-stars { letter-spacing: 2px; }
+.lt-pb-star { background: #f59e0b; }
+.lt-rating-input { display: flex; flex-direction: column; gap: .25rem; }
+.lt-rating-option { display: flex; align-items: center; gap: .5rem; cursor: pointer; font-size: .95rem; }
+.lt-rating-option input { accent-color: #f59e0b; width: 1.05rem; height: 1.05rem; }

@@ -26,7 +26,14 @@
         <div class="col-md-6">
             <span class="lt-product-cat">{{ producto.categoria }}</span>
             <h1 class="fw-bold mt-1 mb-3">{{ producto.nombre }}</h1>
-            <div class="lt-detail-price mb-3">${{ producto.precio|pesos }}</div>
+            <div class="lt-detail-price mb-2">${{ producto.precio|pesos }}</div>
+            {% if producto.resenas_total %}
+            <a href="#resenas" class="lt-rating d-inline-block mb-3 text-decoration-none">
+                <span class="lt-stars" aria-hidden="true">{% for i in "12345" %}<i class="bi bi-star{% if forloop.counter <= producto.resenas_promedio|floatformat:0|add:0 %}-fill{% endif %}"></i>{% endfor %}</span>
+                <strong class="text-dark">{{ producto.resenas_promedio|floatformat:1 }}</strong>
+                <span class="text-muted">· {{ producto.resenas_total }} reseña{{ producto.resenas_total|pluralize }}</span>
+            </a>
+            {% endif %}
 
             {# MR-126: se muestra el stock disponible, descontando lo apartado en reservas pendientes #}
             {% if producto.disponible < 1 %}
@@ -61,6 +68,69 @@
             {% endif %}
         </div>
     </div>
+
+    <!-- Reseñas de clientes (MR-133) -->
+    <section class="mt-5 pt-3" id="resenas">
+        <div class="lt-section-head"><h2 class="h4">Opiniones de clientes</h2></div>
+        <div class="row g-4">
+            <div class="col-lg-4">
+                <div class="lt-panel">
+                    {% if producto.resenas_total %}
+                    <div class="d-flex align-items-end gap-2 mb-1">
+                        <span class="display-5 fw-bold lh-1">{{ producto.resenas_promedio|floatformat:1 }}</span>
+                        <span class="text-muted mb-1">de 5</span>
+                    </div>
+                    <p class="text-muted small">{{ producto.resenas_total }} reseña{{ producto.resenas_total|pluralize }} de clientes que retiraron este producto</p>
+                    {% for d in distribucion %}
+                    <div class="d-flex align-items-center gap-2 small mb-1">
+                        <span style="width:2.2rem">{{ d.estrellas }} <i class="bi bi-star-fill lt-star"></i></span>
+                        <div class="progress flex-grow-1" style="height:8px"><div class="progress-bar lt-pb-star" style="width: {{ d.pct }}%"></div></div>
+                        <span class="text-muted" style="width:1.5rem">{{ d.n }}</span>
+                    </div>
+                    {% endfor %}
+                    {% else %}
+                    <p class="fw-semibold mb-1">Aún no hay opiniones</p>
+                    <p class="text-muted small mb-0">Solo pueden opinar los clientes que ya retiraron este producto.</p>
+                    {% endif %}
+
+                    {% if form_resena %}
+                    <hr>
+                    {% if mi_resena %}
+                    <p class="small mb-2"><i class="bi bi-info-circle"></i> Tu reseña está <strong>{{ mi_resena.get_estado_display|lower }}</strong>. Si la editas, vuelve a revisión.</p>
+                    {% endif %}
+                    <form method="post" novalidate>
+                        {% csrf_token %}
+                        <p class="fw-semibold mb-2">{% if mi_resena %}Editar mi reseña{% else %}Escribe tu reseña{% endif %}</p>
+                        <div class="lt-rating-input mb-2">
+                            {% for radio in form_resena.calificacion %}
+                            <label class="lt-rating-option">{{ radio.tag }} <span>{{ radio.choice_label }}</span></label>
+                            {% endfor %}
+                        </div>
+                        {% for e in form_resena.calificacion.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+                        {{ form_resena.comentario }}
+                        <button class="btn btn-lt btn-pill px-4 mt-2" type="submit">Enviar reseña</button>
+                    </form>
+                    {% elif not user.is_authenticated %}
+                    <hr><p class="small mb-0"><a href="{% url 'Home:login' %}?next={{ request.get_full_path|urlencode }}%23resenas" class="text-dark fw-semibold">Inicia sesión</a> para opinar si ya compraste este producto.</p>
+                    {% endif %}
+                </div>
+            </div>
+            <div class="col-lg-8">
+                {% for r in resenas %}
+                <article class="lt-panel mb-3">
+                    <div class="d-flex justify-content-between flex-wrap gap-2">
+                        <span class="lt-stars" aria-label="{{ r.calificacion }} de 5">{% for i in "12345" %}<i class="bi bi-star{% if forloop.counter <= r.calificacion %}-fill{% endif %}"></i>{% endfor %}</span>
+                        <span class="text-muted small">{{ r.creada|date:"d/m/Y" }}</span>
+                    </div>
+                    <p class="fw-semibold mb-1 mt-1">{{ r.autor }} <span class="badge text-bg-light fw-normal"><i class="bi bi-patch-check"></i> Compra verificada</span></p>
+                    {% if r.comentario %}<p class="mb-0">{{ r.comentario|linebreaksbr }}</p>{% endif %}
+                </article>
+                {% empty %}
+                <div class="lt-panel lt-empty py-4"><i class="bi bi-chat-square-text"></i><p class="text-muted mt-2 mb-0">Sé el primero en opinar sobre este producto.</p></div>
+                {% endfor %}
+            </div>
+        </div>
+    </section>
 
     {% if relacionados %}
     <section class="mt-5 pt-3">

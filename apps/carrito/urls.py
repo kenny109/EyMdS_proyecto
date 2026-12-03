@@ -17,4 +17,5 @@ urlpatterns = [
     path("reportes/", views.reportes, name="reportes"),  # MR-125
     path("reservas/<str:codigo>/", views.detalle_reserva, name="detalle_reserva"),
     path("reservas/<str:codigo>/estado/", views.cambiar_estado_reserva, name="cambiar_estado_reserva"),
+    path("comprobante/<str:token>/", views.comprobante, name="comprobante"),  # MR-134
 ] 

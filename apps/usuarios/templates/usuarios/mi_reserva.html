@@ -14,11 +14,26 @@
         <div class="col-lg-7">
             {% include 'carrito/_tabla_detalle.html' with reserva=reserva %}
             {% include 'carrito/_historial.html' with reserva=reserva cliente=True %}
+            {% if reserva.estado == 'retirada' %}
+            <!-- Invitación a opinar (MR-133) -->
+            <div class="lt-panel mt-4">
+                <h2 class="h6 fw-bold mb-2"><i class="bi bi-star"></i> ¿Qué te parecieron tus productos?</h2>
+                <ul class="list-unstyled mb-0">
+                    {% for d in reserva.detalles.all %}{% if d.producto_id %}
+                    <li class="d-flex justify-content-between align-items-center py-1 border-bottom">
+                        <span>{{ d.nombre }}</span>
+                        <a href="{% url 'productos:producto_publico' d.producto_id %}#resenas" class="btn btn-sm btn-outline-dark btn-pill">Opinar</a>
+                    </li>
+                    {% endif %}{% endfor %}
+                </ul>
+            </div>
+            {% endif %}
         </div>
         <div class="col-lg-5">
             <div class="lt-panel text-center">
                 <p class="text-muted mb-2">Muestra este código en la tienda</p>
                 <div class="lt-codigo mb-3">{{ reserva.codigo }}</div>
+                <a href="{{ url_comprobante }}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-dark btn-pill mb-3"><i class="bi bi-file-earmark-pdf"></i> Comprobante PDF con QR</a>
                 <div class="mb-3">{% include 'carrito/_estado.html' with r=reserva %}</div>
                 {% if reserva.estado == 'pendiente' and not reserva.esta_vencida %}
                 <p class="small text-muted mb-0">Retira y paga antes del <strong class="text-dark">{{ reserva.vence|date:"d/m/Y H:i" }}</strong>.</p>
